@@ -28,7 +28,7 @@ npm run build      # static dist/
 | Airflow | stack flow `(1/3)Cd·A·√(2ghΔT/T̄)`, single-sided wind, interior doorway exchange, 0.3 ACH shell leakage, 0–1200 m³/h extractor | `src/sim/airflow.js` |
 | Heat/humidity | lumped capacitance per room, UA from the geometry, internal gains, sol-air roof gain, humidity transported as mixing ratio (RH derived) | `src/sim/thermal.js`, `src/sim/psychro.js` |
 | Dust | `V·dC/dt = ΣQ·P·C_in − (Q_out + kV/3600)·C + G`, P = 0.8 outside / 1.0 through doors, k = 0.3 /h | `src/sim/dust.js` |
-| Sensors | SPS30 gain/offset/noise/hygroscopic growth/packet loss, SHT31 noise plus self-heating, reed debounce, Table-VI quality flags, injected faults | `src/sim/sensors.js` |
+| Sensors | SPS30 gain/offset/noise/packet loss plus hygroscopic growth (none below 60 % RH, ×1.25 at 80 %, ×1.63 at 90 %), SHT31 noise plus self-heating, reed debounce, Table-VI quality flags, injected faults | `src/sim/sensors.js` |
 | Detector | 8 states, EWMA baselines (τ 60 min), 1-min medians, Table-VII thresholds and hold times, evidence per event | `src/sim/detector.js` |
 
 ## Controls that change the environment

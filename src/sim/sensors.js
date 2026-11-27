@@ -1,7 +1,12 @@
 import { ENTITIES, UNIT_IDS } from './zones.js';
 import { Rng } from './prng.js';
 
-export const hygro = (rh) => (rh <= 40 ? 1 : Math.pow(1 / (1 - Math.min(rh, 96) / 100), 0.28));
+// Aerosol hygroscopic growth: no bias below 60 % RH, +25 % at 80 %, +64 % at 90 %, ~+90 % at 95 %.
+// (The earlier (1-RH/100)^-0.28 form already inflated readings 21 % at 50 % RH, which no SPS30 does.)
+export const hygro = (rh) => {
+  if (rh <= 60) return 1;
+  return 1 + 0.9 * Math.pow(Math.min(1, (rh - 60) / 35), 2.3);
+};
 
 export function sps30(C, bias, rh, rng, { fanClean = false, packetLoss = 0.003 } = {}) {
   if (rng.next() < packetLoss) return { pm25: null, pm10: null, lost: true, fanClean };
