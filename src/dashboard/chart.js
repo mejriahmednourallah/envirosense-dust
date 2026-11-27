@@ -20,6 +20,7 @@ const SERIES = [['out', '#e0a63a'], ['in', '#3f8fd0']];
 export function drawChart(ctx, {
   w, h,
   series = { t: [], out: [], in: [] },
+  bound = [],            // model upper bound of the v2 detector, dashed
   band = null,            // [tOpen, tClose] in series-time seconds, shaded where window was open
   strip = [],             // [{t, state}] published detector states over time
   now = null,             // vertical 'now' cursor, same time base as series.t
@@ -59,6 +60,24 @@ export function drawChart(ctx, {
       ctx.fillStyle = 'rgba(217, 72, 60, 0.16)';
       ctx.fillRect(bx, padT, bw, plotH);
     }
+  }
+
+  // model bound first, so the measured lines sit on top of it
+  if (Array.isArray(bound) && bound.length && n > 1) {
+    ctx.strokeStyle = '#7a8290';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i < Math.min(bound.length, n); i++) {
+      const v = bound[i];
+      if (v == null || !Number.isFinite(v)) { started = false; continue; }
+      const px = x(t[i]);
+      const py = y(v);
+      if (started) ctx.lineTo(px, py); else { ctx.moveTo(px, py); started = true; }
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   for (const [key, color] of SERIES) {

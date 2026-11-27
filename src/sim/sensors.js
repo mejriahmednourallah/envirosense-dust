@@ -52,9 +52,11 @@ export class Faults {
   }
 }
 
-export function quality({ T, rh, fanClean = false, stuck = false, missing = false, outOfOrder = false, checksumError = false, fastRhChange = false, first30s = false }) {
+// Report v2, Table VIII: RH > 90 % at either sensor suspends classification, 80-90 % is CAUTION,
+// and a status-register error or a start-up/cleaning mask also makes the sample UNTRUSTED.
+export function quality({ T, rh, fanClean = false, stuck = false, missing = false, outOfOrder = false, checksumError = false, fastRhChange = false, first30s = false, statusReg = 0, startupMask = false }) {
   const flags = [];
-  if (rh > 95) flags.push('rh-extreme'); else if (rh > 80) flags.push('rh-high');
+  if (rh > 90) flags.push('rh-extreme'); else if (rh > 80) flags.push('rh-high');
   if (T < 10 || T > 40) flags.push('temperature-out-of-range');
   if (fanClean) flags.push('fan-clean');
   if (stuck || missing) flags.push(stuck ? 'stuck' : 'missing');
@@ -62,8 +64,12 @@ export function quality({ T, rh, fanClean = false, stuck = false, missing = fals
   if (checksumError) flags.push('checksum-error');
   if (fastRhChange) flags.push('rh-changing-fast');
   if (first30s) flags.push('startup');
-  const status = (rh > 95 || T < 10 || T > 40 || stuck || missing || outOfOrder || checksumError) ? 'UNTRUSTED'
-    : (rh > 80 || T < 10 || T > 40 || fanClean || fastRhChange || first30s) ? 'CAUTION' : 'TRUSTED';
+  if (startupMask) flags.push('startup-mask');
+  if (statusReg) flags.push('status-register');
+  const untrusted = rh > 90 || T < 10 || T > 40 || stuck || missing || outOfOrder || checksumError
+    || fanClean || startupMask || statusReg !== 0;
+  const status = untrusted ? 'UNTRUSTED'
+    : (rh > 80 || fastRhChange || first30s) ? 'CAUTION' : 'TRUSTED';
   return { status, flags };
 }
 

@@ -12,6 +12,11 @@
   <span id="state-chip" class="chip">—</span>
   <span id="quality-chip" class="chip">—</span>
 </header>
+<div id="strip" class="strip">
+  <span id="link-chip" class="tag">offline</span>
+  <span id="gw-chip" class="tag">gateway —</span>
+  <span id="fc-chip" class="tag num">forecast —</span>
+</div>
 <div id="dash-grid">
 
 <section id="alert" hidden aria-live="polite">
@@ -19,6 +24,12 @@
   <p id="a-body">—</p>
   <div class="a-actions" id="a-actions"></div>
   <p id="a-result" hidden></p>
+</section>
+
+<section id="evidence">
+  <h2>evidence for this class <span id="ev-count" class="num">—</span></h2>
+  <ul id="ev-list"></ul>
+  <p class="note">Ordinal level, not a probability.</p>
 </section>
 
 <section id="tiles" aria-label="current conditions">
@@ -67,9 +78,14 @@
     <select id="scenario">
       <option>S1</option><option>S2</option><option>S3</option>
       <option>S4</option><option>S5</option><option>S6</option>
+      <option>S7</option><option>S8</option><option>S9</option>
+      <option>S10</option>
     </select>
     <button id="play">⏸ pause</button>
     <button id="spd-1">1×</button><button id="spd-10">10×</button><button id="spd-60">60×</button></div>
+  <div class="row"><span class="lbl">model</span>
+    <button id="model-toggle">environment: physics</button>
+    <span class="note">use the trained forecast to drive outdoor PM</span></div>
 </section>
 
 </div>

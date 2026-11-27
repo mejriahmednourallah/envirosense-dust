@@ -21,12 +21,14 @@ export class Engine {
     this.seed = seed;
     this.startHour = startHour;
     this.t = startHour * 3600;
+    this.t0 = this.t;
     this.playing = true;
     this.speed = 10;
     this.scenario = scenario;
     this.queue = [];
     this.applied = [];
     this.eventLog = [];
+    this.boundByZone = {};
     this.accMinute = 0;
     this.sensRng = new Rng(seed + 31);
     this.weather = new Weather({ seed });
@@ -66,9 +68,11 @@ export class Engine {
     const s = SCENARIOS[id] ?? SCENARIOS.S1;
     this.scenario = id;
     this.t = this.startHour * 3600;
+    this.t0 = this.t;
     this.playing = true;
     this.applied = [];
     this.eventLog = [];
+    this.boundByZone = {};
     this.accMinute = 0;
     this.queue = s.commands.map((c) => ({ at: this.t + c.at, cmd: c.cmd }));
     this.queue.sort((a, b) => a.at - b.at);
@@ -83,7 +87,7 @@ export class Engine {
       this.series[z] = { t: [], out: [], in: [] };
     }
     for (const [uid, u] of Object.entries(this.units)) {
-      u.sample = null; u.minute = []; u.fault = null;
+      u.sample = null; u.minute = []; u.fault = null; u.drift = 0;
       if (UNIT_IDS.includes(uid)) this.detectors[uid] = new Detector(uid);
     }
   }
@@ -101,14 +105,17 @@ export class Engine {
     switch (c.type) {
       case 'window':
         this.openings.W1 = { open: !!c.open, since: this.t };
+        this.refreshFlows();
         this.eventLog.push({ t: this.t, unitId: 'W1', state: c.open ? 'OPEN' : 'CLOSE', cin: this.zones.ATELIER.pm25, cout: this.weather.pm25 });
         break;
       case 'door':
         this.openings[c.id] = { open: !!c.open, since: this.t };
+        this.refreshFlows();
         this.eventLog.push({ t: this.t, unitId: c.id, state: c.open ? 'OPEN' : 'CLOSE', cin: this.zones.ATELIER.pm25, cout: this.weather.pm25 });
         break;
       case 'fan':
         this.fan.pct = clamp(Number(c.pct) || 0, 0, 100);
+        this.refreshFlows();
         break;
       case 'machine':
         if (this.machines[c.id]) this.machines[c.id].on = !!c.on;
@@ -139,7 +146,9 @@ export class Engine {
       return;
     }
     const u = this.units[target];
-    if (u) u.fault = { kind: fault, until: this.t + minutes * 60 };
+    if (!u) return;
+    u.fault = { kind: fault, until: this.t + minutes * 60 };
+    if (fault === 'drift') u.drift = 0;
   }
 
   internalGainW(zoneId) {
@@ -159,7 +168,8 @@ export class Engine {
   machineDust(zoneId, zone) {
     let active = 0;
     for (const [id, m] of Object.entries(this.machines)) if (m.on && MACHINE_ZONE[id] === zoneId) active++;
-    return (active * 60 * zone.V) / 3600; // µg/s
+    // Report §IX-A: an indoor source adds about 150 µg/m³/h (S4, S7).
+    return (active * 150 * zone.V) / 3600; // µg/s
   }
 
   inflowsFor(net, id) {
@@ -168,14 +178,20 @@ export class Engine {
     return (net.links ?? []).filter((l) => l.to === id);
   }
 
-  stepPhysics(dt = DT) {
-    const hour = this.hour;
-    this.weather.step(dt, hour);
-    // buildNetwork needs geometry (V) *and* live temperature: merge the table with the state.
+  /** Recompute the ventilation network only. An actuator must show its effect even when paused. */
+  refreshFlows() {
     const geom = {};
     for (const id of ZONE_IDS) geom[id] = { ...ZONES[id], T: this.zones[id].T, w: this.zones[id].w };
     const net = buildNetwork({ zones: geom, openings: this.openings, fan: this.fan, weather: this.weather });
     this.ach = net.ach ?? this.ach;
+    return net;
+  }
+
+  stepPhysics(dt = DT) {
+    const hour = this.hour;
+    this.weather.step(dt, hour);
+    // buildNetwork needs geometry (V) *and* live temperature: merge the table with the state.
+    const net = this.refreshFlows();
 
     for (const id of ZONE_IDS) {
       const z = ZONES[id];
@@ -224,12 +240,14 @@ export class Engine {
 
   sampleSensors(dt) {
     const fanClean = this.t < this.fanCleanUntil;
+    const startupMask = this.t - this.t0 < 60;   // report v2: 60 s start-up mask after power-on
     const takeOut = this.units.Node_OUT;
     {
       const rh = rhFromW(this.weather.Tout, this.weather.wOut);
       const s = sps30(this.weather.pm25, takeOut.bias, rh, this.sensRng, { fanClean });
       const t = sht31(this.weather.Tout, rh, { heatK: 0.1, rng: this.sensRng });
-      takeOut.sample = { ...s, T: t.T, rh: t.rh, quality: 'TRUSTED', flags: [], open: false };
+      const q = quality({ T: t.T, rh: t.rh, fanClean: s.fanClean, startupMask });
+      takeOut.sample = { ...s, T: t.T, rh: t.rh, quality: q.status, flags: q.flags, open: false, st: 0, startupMask };
       takeOut.minute.push(s.pm25 ?? this.weather.pm25);
       if (takeOut.minute.length > 12) takeOut.minute.shift();
     }
@@ -239,19 +257,24 @@ export class Engine {
       const zone = this.zones[u.zone];
       const rhTrue = rhFromW(zone.T, zone.w);
       const fault = this.faultActive(id);
+      // 'drift' creeps the offset over hours without touching the quality class (scenario S10)
+      if (fault === 'drift') u.drift = (u.drift ?? 0) + 0.0015 * (dt / 60);
       const s = sps30(zone.pm25, u.bias, rhTrue, this.sensRng, { fanClean });
       const t = sht31(zone.T, rhTrue, { heatK: u.heatK, rng: this.sensRng });
       const q = quality({ T: t.T, rh: t.rh, fanClean: s.fanClean, stuck: fault === 'stuck' });
       const stuckValue = u.sample && u.sample.pm25 != null ? u.sample.pm25 : zone.pm25;
-      const pm25 = fault === 'dropout' ? null : fault === 'stuck' ? stuckValue : s.pm25;
+      const driftOffset = u.drift ?? 0;
+      const pm25 = fault === 'dropout' ? null : fault === 'stuck' ? stuckValue : (s.pm25 == null ? null : s.pm25 + driftOffset);
       u.sample = {
         pm25,
         pm10: pm25 == null ? null : pm25 * 1.6,
         T: t.T,
         rh: fault === 'dropout' ? null : t.rh,
-        quality: fault ? 'UNTRUSTED' : q.status,
-        flags: fault ? [...q.flags, `fault:${fault}`] : q.flags,
+        quality: fault && fault !== 'drift' ? 'UNTRUSTED' : q.status,
+        flags: fault && fault !== 'drift' ? [...q.flags, `fault:${fault}`] : (driftOffset > 0.5 ? [...q.flags, 'offset-creep'] : q.flags),
         open: this.openPathFor(u),
+        st: fault === 'dropout' ? 4 : fault === 'stuck' ? 8 : 0,
+        startupMask,
       };
       u.minute.push(pm25 ?? stuckValue);
       if (u.minute.length > 12) u.minute.shift();
@@ -263,16 +286,32 @@ export class Engine {
     if (this.accMinute < 60) return;
     this.accMinute = 0;
     const cout = minuteMedian(this.units.Node_OUT.minute);
+    // RH > 90 % at the outdoor reference suspends classification everywhere (report v2, Table VIII)
+    const outRH = this.units.Node_OUT.sample?.rh ?? 0;
+    const outRHHigh = outRH > 90;
     const before = new Map(UNIT_IDS.map((id) => [id, this.detectors[id].events?.length ?? 0]));
     for (const id of UNIT_IDS) {
       const u = this.units[id];
       const cin = minuteMedian(u.minute);
-      const trusted = u.sample?.quality !== 'UNTRUSTED' && !this.units[id].fault;
-      this.detectors[id].update({ t: this.t, cin, cout, open: !!u.sample?.open, trusted });
+      const q = u.sample?.quality;
+      // an offset creep degrades accuracy but the samples are still usable
+      const faultKind = this.units[id].fault?.kind;
+      const trusted = q !== 'UNTRUSTED' && (!faultKind || faultKind === 'drift');
+      const fastFault = q === 'UNTRUSTED' || outRHHigh || (u.sample?.st ?? 0) !== 0;
+      this.detectors[id].update({ t: this.t, cin, cout, open: !!u.sample?.open, trusted, fastFault });
       const evs = this.detectors[id].events ?? [];
+      this.boundByZone[u.zone] = this.detectors[id].cUp;
       for (let i = before.get(id); i < evs.length; i++) {
         const e = evs[i];
-        this.eventLog.push({ t: e.t ?? this.t, unitId: id, state: e.state, cin: e.cin ?? cin, cout: e.cout ?? cout });
+        this.eventLog.push({
+          t: e.t ?? this.t,
+          unitId: id,
+          state: e.state,
+          cin: e.cin ?? cin,
+          cout: e.cout ?? cout,
+          cUp: e.cUp ?? null,
+          evidence: e.evidence ?? null,
+        });
       }
     }
   }
@@ -286,7 +325,9 @@ export class Engine {
       s.t.push(this.t);
       s.out.push(Number(this.weather.pm25.toFixed(2)));
       s.in.push(Number(this.zones[z].pm25.toFixed(2)));
-      if (s.t.length > 180) { s.t.shift(); s.out.shift(); s.in.shift(); }
+      s.bound = s.bound ?? [];
+      s.bound.push(this.boundByZone?.[z] == null ? null : Number(this.boundByZone[z].toFixed(1)));
+      if (s.t.length > 300) { s.t.shift(); s.out.shift(); s.in.shift(); s.bound.shift(); }
     }
   }
 
@@ -356,7 +397,10 @@ export class Engine {
           since: det.since ?? this.t,
           baseIn: det.baseIn == null ? null : +det.baseIn.toFixed(1),
           baseOut: det.baseOut == null ? null : +det.baseOut.toFixed(1),
-        } : { state: 'NORMAL', since: this.t, baseIn: null, baseOut: null },
+          cUp: det.cUp == null ? null : +det.cUp.toFixed(1),
+          evidence: det.evidence ?? [false, false, false, false, true],
+          margins: det.margins ?? null,
+        } : { state: 'NORMAL', since: this.t, baseIn: null, baseOut: null, cUp: null, evidence: [false, false, false, false, true], margins: null },
       },
       units,
       actuators: {
@@ -370,6 +414,7 @@ export class Engine {
         t: this.series[zoneId].t,
         out: this.series[zoneId].out,
         in: this.series[zoneId].in,
+        bound: this.series[zoneId].bound ?? [],
       },
     };
   }

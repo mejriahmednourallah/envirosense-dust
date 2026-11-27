@@ -44,6 +44,38 @@ select {
 }
 
 #dash-grid { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+
+/* ---- link / gateway / forecast strip ------------------------------------ */
+.strip {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 10px;
+  background: #0d1219;
+  border-bottom: 1px solid #232a36;
+  flex: none;
+  overflow: hidden;
+}
+.tag {
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: #1c2532;
+  color: #9aa6b6;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag.ok { background: #14321f; color: #6fe0a0; }
+.tag.warn { background: #332914; color: #e0b45a; }
+#fc-chip { margin-left: auto; }
+
+#evidence ul { list-style: none; margin: 0; padding: 0; font-size: 11.5px; }
+#evidence li { padding: 1px 0; }
+#evidence li.on { color: #dfe4ec; }
+#evidence li.off { color: #5d6675; }
+.note { margin: 6px 0 0; font-size: 10.5px; color: #6b7484; }
+#ev-count { float: right; color: #8b95a5; font-weight: 400; }
 section {
   background: #10141c;
   padding: 8px 10px;

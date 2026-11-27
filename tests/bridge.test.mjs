@@ -15,8 +15,8 @@ test('drops junk and unknown types', () => {
 });
 
 test('every documented command type is allowed', () => {
-  for (const t of ['hello', 'focus', 'window', 'door', 'fan', 'machine', 'weather', 'scenario', 'play', 'speed', 'camera', 'inject']) {
+  for (const t of ['hello', 'focus', 'window', 'door', 'fan', 'machine', 'weather', 'scenario', 'play', 'speed', 'camera', 'inject', 'model']) {
     assert.ok(ALLOWED.has(t), t);
   }
-  assert.equal(ALLOWED.size, 12);
+  assert.equal(ALLOWED.size, 13);
 });

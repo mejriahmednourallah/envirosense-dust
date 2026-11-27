@@ -14,6 +14,7 @@ export const ALLOWED = new Set([
   'speed',
   'camera',
   'inject',
+  'model',
 ]);
 
 export function cmd(type, payload = {}) {

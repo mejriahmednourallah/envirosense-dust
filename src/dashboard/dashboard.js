@@ -46,11 +46,21 @@ $('collapse').onclick = () => {
 };
 
 const sel = $('unit-sel');
-for (const id of UNITS) {
-  const o = document.createElement('option');
-  o.value = id;
-  o.textContent = id === 'Node_OUT' ? 'OUT' : id.replace('Unit_', '');
-  sel.append(o);
+let unitKey = '';
+/** The unit list comes from the frame, not from a constant: adding a node needs no edit here. */
+function syncUnits(units, selectedId) {
+  const ids = ['Node_OUT', ...(units ?? []).map((u) => u.id)];
+  const key = ids.join('|');
+  if (key === unitKey) return;
+  unitKey = key;
+  sel.replaceChildren(...ids.map((id) => {
+    const o = document.createElement('option');
+    o.value = id;
+    const u = (units ?? []).find((x) => x.id === id);
+    o.textContent = id === 'Node_OUT' ? 'OUT' : `${id.replace('Unit_', '')}${u ? ` · ${u.zoneId.slice(0, 3)}` : ''}`;
+    return o;
+  }));
+  if (selectedId) sel.value = selectedId;
 }
 sel.onchange = (e) => post('focus', { id: e.target.value });
 
@@ -73,11 +83,14 @@ $('dust').onclick = () => post('weather', { pmEvent: 80, hours: 0.75 });
 $('scenario').onchange = (e) => post('scenario', { id: e.target.value });
 $('play').onclick = () => post('play', { on: !playing });
 for (const x of SPEEDS) $('spd-' + x).onclick = () => post('speed', { x });
+let modelOn = false;
+$('model-toggle').onclick = () => { modelOn = !modelOn; post('model', { on: modelOn }); };
 
 // ---- render ---------------------------------------------------------------
 function render(f) {
   playing = !!f.playing;
   $('clock').textContent = hhmm(f.t);
+  syncUnits(f.units, f.selected);
   if (f.selected && [...sel.options].some((o) => o.value === f.selected)) sel.value = f.selected;
 
   const d = f.unit.detector;
@@ -115,6 +128,7 @@ function render(f) {
   drawChart(ctx, {
     w: cssW, h: cssH,
     series: f.series,
+    bound: f.series.bound ?? [],
     band,
     now: f.t,
     strip: f.events.filter((e) => e.state !== 'OPEN').map((e) => ({ t: e.t, state: e.state })),
@@ -153,6 +167,55 @@ function render(f) {
   for (const x of SPEEDS) $('spd-' + x).classList.toggle('on', f.speed === x);
   if ([...$('scenario').options].some((o) => o.value === f.scenario)) $('scenario').value = f.scenario;
   renderAlert(f);
+  renderEvidence(f);
+  renderChips(f);
+}
+
+// ---- evidence checklist and link chips (report v2 Fig. 5) ------------------
+const EV_LABELS = [
+  'outdoor PM above its baseline',
+  'opening is open',
+  'indoor rising against its baseline',
+  'indoor within the model bound',
+  'data quality trusted',
+];
+
+function renderEvidence(f) {
+  const ev = f.unit.detector.evidence ?? [false, false, false, false, true];
+  const n = ev.filter(Boolean).length;
+  $('ev-count').textContent = `${n} of ${ev.length}`;
+  $('ev-list').replaceChildren(...ev.map((on, i) => {
+    const li = document.createElement('li');
+    li.className = on ? 'on' : 'off';
+    li.textContent = `${on ? '✓' : '·'} ${EV_LABELS[i]}`;
+    return li;
+  }));
+}
+
+function renderChips(f) {
+  const link = $('link-chip');
+  const connected = !!f.link?.connected;
+  link.textContent = connected ? 'live · gateway' : 'live · local';
+  link.className = `tag ${connected ? 'ok' : 'warn'}`;
+
+  const gw = $('gw-chip');
+  const n = f.link?.gatewayEvents ?? 0;
+  const age = f.link?.lastEventAt ? Math.round((Date.now() - f.link.lastEventAt) / 1000) : null;
+  gw.textContent = n ? `gateway · ${n} events${age != null ? ` · ${age}s` : ''}` : 'gateway —';
+
+  const fc = $('fc-chip');
+  const b = $('model-toggle');
+  b.textContent = `environment: ${f.modelMode ? 'model' : 'physics'}`;
+  b.classList.toggle('on', !!f.modelMode);
+  if (f.forecast && f.forecast.pm25_lead != null) {
+    const lo = f.forecast.lo != null ? Math.round(f.forecast.lo) : null;
+    const hi = f.forecast.hi != null ? Math.round(f.forecast.hi) : null;
+    const lead = f.forecast.lead_h ?? 1;
+    fc.textContent = `${lead}-h forecast ${Math.round(f.forecast.pm25_lead)}${lo != null ? ` (${lo}–${hi})` : ''} µg/m³`
+      + (f.forecast.rmse != null ? ` · RMSE ${Math.round(f.forecast.rmse)}` : '');
+  } else {
+    fc.textContent = 'forecast —';
+  }
 }
 
 // ---- operator console ------------------------------------------------------

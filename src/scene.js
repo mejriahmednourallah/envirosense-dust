@@ -7,7 +7,8 @@ import { entityOf } from './sim/zones.js';
 export const PRESETS = {
   overview:{target:[0,1.4,0],pos:[13.5,8.5,13]}, magasin:{target:[-8,1.2,0],pos:[-4.5,6,8]},
   atelier:{target:[1,1.2,0],pos:[7,6.5,9]}, bureau:{target:[9.5,1.2,0],pos:[13.5,5.5,7]},
-  window:{target:[2.4,1.6,-6.6],pos:[2.4,2.6,1.5]}, outdoor:{target:[.75,1.5,-8.7],pos:[3.5,2.8,-13]},
+  // close enough to read the sash position and the reed LED, which is the point of this preset
+  window:{target:[2.4,1.55,-6.9],pos:[2.4,1.75,-3.2]}, outdoor:{target:[.75,1.5,-8.7],pos:[2.6,2.2,-12.2]},
   dashboard:{target:[9,3.3,-5.4],pos:[9,3.4,2.5]},
 };
 export async function loadScene(canvas) {

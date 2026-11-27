@@ -69,6 +69,44 @@ The dashboard is written for a person on shift, not for a wall display:
    to ~7 ACH, and the card confirms it.
 6. Watch the indoor line fall; the detector walks to `RECOVERY`, then `NORMAL`.
 
+## Backend: MQTT pipeline and the trained model
+
+The browser publishes telemetry; a Python gateway consumes it, decides, and answers.
+
+```
+twin (browser)  --aotn/bizerte/<node>/telemetry-->  mosquitto 1883 / 9001
+                                                         |
+                              py/gateway/main.py  (paho, SQLite data/gateway.db)
+                              ├─ 8-state v2 detector per unit  -> aotn/bizerte/events
+                              ├─ alert classes only            -> aotn/bizerte/alerts
+                              └─ trained PM2.5 forecast        -> aotn/bizerte/forecast
+                                                         |
+twin (browser)  <---- events / alerts / forecast --------+  (chips, timeline, environment)
+```
+
+Run it while the page is open:
+
+```bash
+npm run dev                      # or: npm run build && npm run preview
+py/.venv/bin/python -m py.gateway.main
+```
+
+What was verified end to end on 2026-11-27:
+
+| check | result |
+|---|---|
+| telemetry accepted over MQTT | 231+ rows in `data/gateway.db`, 9 nodes, tcp 1883 and ws 9001 |
+| detector events returned to the page | `gateway · 72 events · 1s` chip; classes NORMAL / OUTDOOR_HIGH / INGRESS_RISK / … |
+| trained model forecasting live | `1-h forecast 99 (80–118) µg/m³ · RMSE 19`, 21 forecast rows written |
+| model drives the environment | outdoor PM2.5 12 → 60 → 84 → 93 → 98.5 (target 98.7) after pressing `environment: model` |
+| cross-language parity | Python and JS evaluate `model.json` identically to < 1e-6 on 20 held-out rows |
+
+The gateway advances on its own step counter (one detector step per 2 s) because the twin publishes
+*simulated* timestamps at up to 60× real time. Hold times stay meaningful at any speed.
+
+The model card — including why the 30-minute horizon is skipped and what the gain is worth — is
+`py/train/model_card.md`.
+
 ## Known limits
 
 Single well-mixed zone per room (no stratification, no CFD); the cutaway's missing south façade

@@ -1,7 +1,9 @@
 import { loadScene } from './scene.js';
 import { makeActuators, STATE_COLOR } from './actuators.js';
 import { createDustFX } from './dustfx.js';
+import { createLink } from './mqtt.js';
 import { Engine, DT } from './sim/engine.js';
+import { UNIT_IDS } from './sim/zones.js';
 import { parseInbound, send } from './bridge.js';
 import { hhmm } from './sim/clock.js';
 
@@ -28,6 +30,70 @@ try {
 let selected = 'Unit_P1';
 let dashReady = false;
 let publishAcc = 0;
+let modelMode = false;
+
+// ---- MQTT: telemetry out, gateway events and forecast in -------------------
+const NODES = ['Node_OUT', ...UNIT_IDS];
+let nodeIdx = 0;
+let mqttAcc = 0;
+let forecast = null;
+let gateway = { lastEvent: null, lastEventAt: 0, events: 0 };
+
+const link = createLink({
+  onStatus: () => {},
+  onEvent: (msg) => {
+    gateway.events += 1;
+    gateway.lastEvent = msg;
+    gateway.lastEventAt = Date.now();
+    // The gateway publishes one event per unit per cycle; the timeline only wants changes.
+    if (gateway.lastClass?.get(msg.node) === msg.class) return;
+    gateway.lastClass ??= new Map();
+    gateway.lastClass.set(msg.node, msg.class);
+    const map = { Opening: 'INGRESS_OPEN', Leak: 'INGRESS_LEAK', Source: 'INDOOR_SOURCE', Fault: 'DATA_FAULT', Mixed: 'INDOOR_SOURCE' };
+    engine.eventLog.push({
+      t: engine.t,
+      unitId: msg.node ?? 'gateway',
+      state: map[msg.class] ?? 'RECOVERY',
+      cin: msg.ci ?? null,
+      cout: msg.co ?? null,
+      cUp: msg.c_up ?? null,
+      evidence: msg.evidence ?? null,
+      source: 'gateway',
+    });
+  },
+  onForecast: (msg) => {
+    forecast = { ...msg, at: Date.now() };
+  },
+});
+
+function publishNextNode() {
+  if (!link.connected) return;
+  // The outdoor reference is the node the gateway's forecast needs, so it goes every cycle;
+  // the indoor units rotate behind it.
+  const id = nodeIdx % 2 === 0 ? 'Node_OUT' : NODES[1 + (nodeIdx % (NODES.length - 1))];
+  nodeIdx += 1;
+  const s = engine.units[id]?.sample;
+  if (!s) return;
+  const hh = Math.floor(engine.hour);
+  const mm = Math.floor((engine.hour - hh) * 60);
+  const ts = `2026-11-27T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00Z`;
+  try {
+    link.publishTelemetry(id, {
+      pm1: s.pm25 == null ? null : +(s.pm25 * 0.8).toFixed(1),
+      pm25: s.pm25 == null ? null : +s.pm25.toFixed(1),
+      pm4: s.pm25 == null ? null : +(s.pm25 * 1.2).toFixed(1),
+      pm10: s.pm10 == null ? null : +s.pm10.toFixed(1),
+      t: s.T == null ? null : +s.T.toFixed(1),
+      rh: s.rh == null ? null : +s.rh.toFixed(1),
+      open: s.open ? 1 : 0,
+      st: s.st ?? 0,
+      q: s.quality ?? 'TRUSTED',
+      ts,
+    });
+  } catch (err) {
+    (window.__errs ??= []).push(`mqtt: ${err.message}`);
+  }
+}
 
 function toast(text, kind = 'info') {
   const t = document.getElementById('toast');
@@ -88,6 +154,10 @@ addEventListener('message', (e) => {
   if (c.type === 'focus') { select(c.id); return; }
   if (c.type === 'camera') { app.go?.(c.preset); return; }
   engine.apply(c);
+  if (c.type === 'model') {
+    modelMode = !!c.on;
+    toast(`Environment ${modelMode ? 'driven by the trained model' : 'driven by the physical weather model'}`, 'action');
+  }
   const said = {
     window: `W1 ${c.open ? 'opened' : 'closed'}`,
     door: `door ${c.id} ${c.open ? 'opened' : 'closed'}`,
@@ -106,7 +176,20 @@ addEventListener('message', (e) => {
 });
 
 function publish() {
-  send(dash.contentWindow, engine.view(selected), location.origin);
+  const f = engine.view(selected);
+  f.link = { connected: link.connected, ...link.stats, gatewayEvents: gateway.events, lastEventAt: gateway.lastEventAt };
+  f.forecast = forecast
+    ? {
+      pm25_lead: forecast.pm25_lead ?? forecast.pm25_30min ?? null,
+      lead_h: forecast.lead_h ?? 1,
+      lo: forecast.lo ?? null,
+      hi: forecast.hi ?? null,
+      rmse: forecast.rmse ?? null,
+      model: forecast.model ?? null,
+    }
+    : null;
+  f.modelMode = modelMode;
+  send(dash.contentWindow, f, location.origin);
 }
 
 // ---- actuator sync ---------------------------------------------------------
@@ -176,6 +259,13 @@ function step(now) {
     }
   }
 
+  // model mode: hand the forecast to the weather model, which relaxes toward it inside its own step
+  const fcValue = forecast ? (forecast.pm25_lead ?? forecast.pm25_30min) : null;
+  engine.weather.externalTarget = modelMode && Number.isFinite(fcValue) ? fcValue : null;
+
+  mqttAcc += real;
+  if (mqttAcc >= 0.34) { mqttAcc = 0; publishNextNode(); }
+
   syncActuators(real);
   app.tick?.(real);
   app.renderer.render(app.scene, app.camera);
@@ -205,6 +295,9 @@ window.__app = {
   engine,
   actuators,
   dustFX,
+  link,
+  get forecast() { return forecast; },
+  get modelMode() { return modelMode; },
   get selected() { return selected; },
   select,
   send: (c) => { engine.apply(c); syncActuators(0, true); publish(); },
