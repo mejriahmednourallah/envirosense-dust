@@ -1,0 +1,375 @@
+import { ZONES, ZONE_IDS, ENTITIES, UNIT_IDS, lightW } from './zones.js';
+import { Rng } from './prng.js';
+import { hourOfDay, hhmmss } from './clock.js';
+import { Weather } from './weather.js';
+import { buildNetwork } from './airflow.js';
+import { stepThermal, solarGainW } from './thermal.js';
+import { stepDust } from './dust.js';
+import { rhFromW } from './psychro.js';
+import { sps30, sht31, quality } from './sensors.js';
+import { Detector, minuteMedian } from './detector.js';
+import { SCENARIOS } from './scenarios.js';
+
+export const DT = 5;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const MACHINE_ZONE = { P1: 'ATELIER', P2: 'ATELIER', P3: 'ATELIER', P4: 'ATELIER' };
+const OCCUPANTS = { MAGASIN: [8, 18, 0], ATELIER: [7, 17, 1], BUREAU: [8, 18, 1] }; // [from, to, count]
+
+export class Engine {
+  constructor({ seed = 1, startHour = 9, scenario = 'live' } = {}) {
+    this.seed = seed;
+    this.startHour = startHour;
+    this.t = startHour * 3600;
+    this.playing = true;
+    this.speed = 10;
+    this.scenario = scenario;
+    this.queue = [];
+    this.applied = [];
+    this.eventLog = [];
+    this.accMinute = 0;
+    this.sensRng = new Rng(seed + 31);
+    this.weather = new Weather({ seed });
+    this.zones = {};
+    this.series = {};
+    for (const id of ZONE_IDS) {
+      this.zones[id] = { id, T: 19.5, w: 0.008, pm25: 4.8, pm10: 7.7 };
+      this.series[id] = { t: [], out: [], in: [] };
+    }
+    this.openings = { W1: { open: false, since: null }, P1: { open: false, since: null }, P2: { open: false, since: null } };
+    this.machines = { P1: { on: false }, P2: { on: false }, P3: { on: false }, P4: { on: false } };
+    this.fan = { pct: 0 };
+    this.fanCleanUntil = 0;
+    this.units = {};
+    this.detectors = {};
+    for (const id of UNIT_IDS) {
+      this.units[id] = {
+        id, zone: ENTITIES[id].zone,
+        bias: { gain: this.sensRng.gauss() * 0.05, offset: this.sensRng.gauss() * 1 },
+        heatK: 0.35, sample: null, minute: [], fault: null,
+      };
+      this.detectors[id] = new Detector(id);
+    }
+    this.units.Node_OUT = { id: 'Node_OUT', zone: 'EXT', bias: { gain: 0, offset: 0 }, heatK: 0.1, sample: null, minute: [], fault: null };
+    this.units.Node_IN = { id: 'Node_IN', zone: 'ATELIER', bias: { gain: 0, offset: 0 }, heatK: 0.35, sample: null, minute: [], fault: null };
+    this.ach = { MAGASIN: 0.3, ATELIER: 0.3, BUREAU: 0.3 };
+  }
+
+  get hour() { return hourOfDay(this.t); }
+
+  plan({ at, cmd }) {
+    this.queue.push({ at, cmd });
+    this.queue.sort((a, b) => a.at - b.at);
+  }
+
+  loadScenario(id) {
+    const s = SCENARIOS[id] ?? SCENARIOS.S1;
+    this.scenario = id;
+    this.t = this.startHour * 3600;
+    this.playing = true;
+    this.applied = [];
+    this.eventLog = [];
+    this.accMinute = 0;
+    this.queue = s.commands.map((c) => ({ at: this.t + c.at, cmd: c.cmd }));
+    this.queue.sort((a, b) => a.at - b.at);
+    this.weather = new Weather({ seed: this.seed });
+    this.sensRng = new Rng(this.seed + 31);
+    this.openings = { W1: { open: false, since: null }, P1: { open: false, since: null }, P2: { open: false, since: null } };
+    this.fan = { pct: 0 };
+    this.fanCleanUntil = 0;
+    for (const m of Object.values(this.machines)) m.on = false;
+    for (const z of ZONE_IDS) {
+      this.zones[z] = { id: z, T: 19.5, w: 0.008, pm25: 4.8, pm10: 7.7 };
+      this.series[z] = { t: [], out: [], in: [] };
+    }
+    for (const [uid, u] of Object.entries(this.units)) {
+      u.sample = null; u.minute = []; u.fault = null;
+      if (UNIT_IDS.includes(uid)) this.detectors[uid] = new Detector(uid);
+    }
+  }
+
+  tick(dt = DT) {
+    this.t += dt;
+    while (this.queue.length && this.queue[0].at <= this.t) {
+      const { cmd } = this.queue.shift();
+      this.apply(cmd);
+      this.applied.push(cmd);
+    }
+  }
+
+  apply(c) {
+    switch (c.type) {
+      case 'window':
+        this.openings.W1 = { open: !!c.open, since: this.t };
+        this.eventLog.push({ t: this.t, unitId: 'W1', state: c.open ? 'OPEN' : 'CLOSE', cin: this.zones.ATELIER.pm25, cout: this.weather.pm25 });
+        break;
+      case 'door':
+        this.openings[c.id] = { open: !!c.open, since: this.t };
+        this.eventLog.push({ t: this.t, unitId: c.id, state: c.open ? 'OPEN' : 'CLOSE', cin: this.zones.ATELIER.pm25, cout: this.weather.pm25 });
+        break;
+      case 'fan':
+        this.fan.pct = clamp(Number(c.pct) || 0, 0, 100);
+        break;
+      case 'machine':
+        if (this.machines[c.id]) this.machines[c.id].on = !!c.on;
+        break;
+      case 'weather':
+        this.weather.inject(c);
+        break;
+      case 'play':
+        this.playing = !!c.on;
+        break;
+      case 'speed':
+        this.speed = clamp(Number(c.x) || 1, 1, 120);
+        break;
+      case 'inject':
+        this.inject(c);
+        break;
+      case 'scenario':
+        this.loadScenario(c.id);
+        break;
+      default:
+        break;
+    }
+  }
+
+  inject({ fault, target, minutes = 20 }) {
+    if (fault === 'fanClean') {
+      this.fanCleanUntil = this.t + 60;
+      return;
+    }
+    const u = this.units[target];
+    if (u) u.fault = { kind: fault, until: this.t + minutes * 60 };
+  }
+
+  internalGainW(zoneId) {
+    let w = 0;
+    for (const [id, m] of Object.entries(this.machines)) if (m.on && MACHINE_ZONE[id] === zoneId) w += 800;
+    const [from, to, n] = OCCUPANTS[zoneId];
+    if (this.hour >= from && this.hour < to) w += 100 * n;
+    return w;
+  }
+
+  wGen(zoneId) {
+    const [from, to, n] = OCCUPANTS[zoneId];
+    if (this.hour < from || this.hour >= to) return 0;
+    return (50 / 3600 / 1000) * n; // 50 g/h per person -> kg/s
+  }
+
+  machineDust(zoneId, zone) {
+    let active = 0;
+    for (const [id, m] of Object.entries(this.machines)) if (m.on && MACHINE_ZONE[id] === zoneId) active++;
+    return (active * 60 * zone.V) / 3600; // µg/s
+  }
+
+  inflowsFor(net, id) {
+    const direct = net.inflows?.[id];
+    if (direct && direct.length && direct[0].from) return direct;
+    return (net.links ?? []).filter((l) => l.to === id);
+  }
+
+  stepPhysics(dt = DT) {
+    const hour = this.hour;
+    this.weather.step(dt, hour);
+    const net = buildNetwork({ zones: this.zones, openings: this.openings, fan: this.fan, weather: this.weather });
+    this.ach = net.ach ?? this.ach;
+
+    for (const id of ZONE_IDS) {
+      const z = ZONES[id];
+      const links = this.inflowsFor(net, id);
+      const inflows = links.map((a) => ({ Q: a.Q, T: a.T, w: this.weather.wOut }));
+      const next = stepThermal(this.zones[id], dt, {
+        zone: z,
+        Tout: this.weather.Tout,
+        wOut: this.weather.wOut,
+        inflows,
+        Qint: this.internalGainW(id) + lightW(z, hour),
+        solar: solarGainW(z, this.weather.sunEl),
+        wGen: this.wGen(id),
+      });
+      const dustIn = links.map((a) => ({
+        Q: a.Q,
+        P: a.P ?? 0.8,
+        C: a.from === 'EXT' ? this.weather.pm25 : (this.zones[a.from]?.pm25 ?? this.weather.pm25),
+      }));
+      const d = stepDust(this.zones[id], dt, {
+        V: z.V, inflows: dustIn, Qout: net.totQ?.[id] ?? 0.3 * z.V / 3600, k: 0.3, G: this.machineDust(id, z),
+      });
+      this.zones[id].T = next.T;
+      this.zones[id].w = next.w;
+      this.zones[id].pm25 = d.pm25;
+      this.zones[id].pm10 = d.pm25 * (this.machineDust(id, z) > 0 ? 2.2 : 1.6);
+    }
+
+    this.sampleSensors(dt);
+    this.detect(dt);
+    this.pushSeries(dt);
+  }
+
+  openPathFor(unit) {
+    if (unit.zone === 'ATELIER') return this.openings.W1.open;
+    if (unit.zone === 'MAGASIN') return this.openings.P1.open && this.openings.W1.open;
+    return false;
+  }
+
+  faultActive(id) {
+    const f = this.units[id]?.fault;
+    if (!f) return null;
+    if (this.t >= f.until) { this.units[id].fault = null; return null; }
+    return f.kind;
+  }
+
+  sampleSensors(dt) {
+    const fanClean = this.t < this.fanCleanUntil;
+    const takeOut = this.units.Node_OUT;
+    {
+      const rh = rhFromW(this.weather.Tout, this.weather.wOut);
+      const s = sps30(this.weather.pm25, takeOut.bias, rh, this.sensRng, { fanClean });
+      const t = sht31(this.weather.Tout, rh, { heatK: 0.1, rng: this.sensRng });
+      takeOut.sample = { ...s, T: t.T, rh: t.rh, quality: 'TRUSTED', flags: [], open: false };
+      takeOut.minute.push(s.pm25 ?? this.weather.pm25);
+      if (takeOut.minute.length > 12) takeOut.minute.shift();
+    }
+
+    for (const id of ['Node_IN', ...UNIT_IDS]) {
+      const u = this.units[id];
+      const zone = this.zones[u.zone];
+      const rhTrue = rhFromW(zone.T, zone.w);
+      const fault = this.faultActive(id);
+      const s = sps30(zone.pm25, u.bias, rhTrue, this.sensRng, { fanClean });
+      const t = sht31(zone.T, rhTrue, { heatK: u.heatK, rng: this.sensRng });
+      const q = quality({ T: t.T, rh: t.rh, fanClean: s.fanClean, stuck: fault === 'stuck' });
+      const stuckValue = u.sample && u.sample.pm25 != null ? u.sample.pm25 : zone.pm25;
+      const pm25 = fault === 'dropout' ? null : fault === 'stuck' ? stuckValue : s.pm25;
+      u.sample = {
+        pm25,
+        pm10: pm25 == null ? null : pm25 * 1.6,
+        T: t.T,
+        rh: fault === 'dropout' ? null : t.rh,
+        quality: fault ? 'UNTRUSTED' : q.status,
+        flags: fault ? [...q.flags, `fault:${fault}`] : q.flags,
+        open: this.openPathFor(u),
+      };
+      u.minute.push(pm25 ?? stuckValue);
+      if (u.minute.length > 12) u.minute.shift();
+    }
+  }
+
+  detect(dt) {
+    this.accMinute += dt;
+    if (this.accMinute < 60) return;
+    this.accMinute = 0;
+    const cout = minuteMedian(this.units.Node_OUT.minute);
+    const before = new Map(UNIT_IDS.map((id) => [id, this.detectors[id].events?.length ?? 0]));
+    for (const id of UNIT_IDS) {
+      const u = this.units[id];
+      const cin = minuteMedian(u.minute);
+      const trusted = u.sample?.quality !== 'UNTRUSTED' && !this.units[id].fault;
+      this.detectors[id].update({ t: this.t, cin, cout, open: !!u.sample?.open, trusted });
+      const evs = this.detectors[id].events ?? [];
+      for (let i = before.get(id); i < evs.length; i++) {
+        const e = evs[i];
+        this.eventLog.push({ t: e.t ?? this.t, unitId: id, state: e.state, cin: e.cin ?? cin, cout: e.cout ?? cout });
+      }
+    }
+  }
+
+  pushSeries(dt) {
+    this.accMinuteSeries = (this.accMinuteSeries ?? 0) + dt;
+    if (this.accMinuteSeries < 60) return;
+    this.accMinuteSeries = 0;
+    for (const z of ZONE_IDS) {
+      const s = this.series[z];
+      s.t.push(this.t);
+      s.out.push(Number(this.weather.pm25.toFixed(2)));
+      s.in.push(Number(this.zones[z].pm25.toFixed(2)));
+      if (s.t.length > 180) { s.t.shift(); s.out.shift(); s.in.shift(); }
+    }
+  }
+
+  zoneView(id) {
+    const z = this.zones[id];
+    return {
+      id,
+      T: +z.T.toFixed(1),
+      rh: Math.round(rhFromW(z.T, z.w)),
+      pm25: +z.pm25.toFixed(1),
+      pm10: +z.pm10.toFixed(1),
+      condensing: rhFromW(z.T, z.w) > 99,
+      ach: +(this.ach?.[id] ?? 0.3).toFixed(2),
+    };
+  }
+
+  view(selected = 'Unit_P1') {
+    const u = this.units[selected] ?? this.units.Unit_P1;
+    const isOut = u.zone === 'EXT';
+    const zoneId = isOut ? 'ATELIER' : u.zone;
+    const det = this.detectors[u.id];
+    const units = UNIT_IDS.map((id) => {
+      const s = this.units[id].sample ?? {};
+      return {
+        id,
+        zoneId: this.units[id].zone,
+        pm25: s.pm25 == null ? null : +s.pm25.toFixed(1),
+        T: s.T == null ? null : +s.T.toFixed(1),
+        rh: s.rh == null ? null : Math.round(s.rh),
+        quality: s.quality ?? 'TRUSTED',
+        state: this.detectors[id].state,
+      };
+    });
+
+    return {
+      v: 1,
+      type: 'frame',
+      t: this.t,
+      hour: +this.hour.toFixed(3),
+      scenario: this.scenario,
+      speed: this.speed,
+      playing: this.playing,
+      selected,
+      weather: {
+        Tout: +this.weather.Tout.toFixed(1),
+        rhOut: Math.round(rhFromW(this.weather.Tout, this.weather.wOut)),
+        wOut: this.weather.wOut,
+        wind: +this.weather.wind.toFixed(1),
+        rain: +this.weather.rain.toFixed(1),
+        pm25Out: +this.weather.pm25.toFixed(1),
+        pm10Out: +(this.weather.pm25 * 1.6).toFixed(1),
+        sunEl: +(this.weather.sunEl ?? 0).toFixed(1),
+      },
+      zoneId,
+      zone: this.zoneView(zoneId),
+      unit: {
+        id: u.id,
+        pm25: u.sample?.pm25 == null ? null : +u.sample.pm25.toFixed(1),
+        pm10: u.sample?.pm10 == null ? null : +u.sample.pm10.toFixed(1),
+        T: u.sample?.T == null ? null : +u.sample.T.toFixed(1),
+        rh: u.sample?.rh == null ? null : Math.round(u.sample.rh),
+        open: !!u.sample?.open,
+        quality: u.sample?.quality ?? 'TRUSTED',
+        flags: u.sample?.flags ?? [],
+        detector: det ? {
+          state: det.state,
+          since: det.since ?? this.t,
+          baseIn: det.baseIn == null ? null : +det.baseIn.toFixed(1),
+          baseOut: det.baseOut == null ? null : +det.baseOut.toFixed(1),
+        } : { state: 'NORMAL', since: this.t, baseIn: null, baseOut: null },
+      },
+      units,
+      actuators: {
+        window: this.openings.W1.open,
+        doors: { P1: this.openings.P1.open, P2: this.openings.P2.open },
+        fan: this.fan.pct,
+        machines: { P1: this.machines.P1.on, P2: this.machines.P2.on, P3: this.machines.P3.on, P4: this.machines.P4.on },
+      },
+      events: this.eventLog.slice(-40),
+      series: {
+        t: this.series[zoneId].t,
+        out: this.series[zoneId].out,
+        in: this.series[zoneId].in,
+      },
+    };
+  }
+
+  clock() { return hhmmss(this.t); }
+}

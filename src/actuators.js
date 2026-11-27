@@ -1,0 +1,23 @@
+import * as THREE from 'three';
+
+export const STATE_COLOR={NORMAL:'#2f9e6b',OUTDOOR_HIGH:'#e0a63a',INGRESS_RISK:'#ef8a3c',INGRESS_OPEN:'#d9483c',INGRESS_LEAK:'#b03a8a',INDOOR_SOURCE:'#8a5cd6',RECOVERY:'#3f8fd0',DATA_FAULT:'#7a8290'};
+const ALERT=new Set(Object.keys(STATE_COLOR).filter(x=>x!=='NORMAL'));
+export function makeActuators({scene,root,sun:sceneSun,hemi:sceneHemi}) {
+  const lerp=(a,b,t)=>a+(b-a)*t;
+  const sash=root.getObjectByName('W1_sash_R'), led=root.getObjectByName('W1_ReedContact_LED'), glass=root.getObjectByName('W1_glass');
+  const x0=sash?.position.x??3.27; let winTarget=0,winCur=0;
+  const win={set(open){winTarget=+open;if(led?.material?.color)led.material.color.set(open?'#d9483c':'#2f9e6b');},update(dt){const d=winTarget-winCur;winCur+=Math.sign(d)*Math.min(Math.abs(d),dt/0.6);if(sash)sash.position.x=x0-.82*winCur;if(glass?.material){glass.material.transparent=true;glass.material.opacity=.35-.15*winCur;}}};
+  const doors={}; for(const [id,x] of [['P1',-4],['P2',6]]){const leaf=new THREE.Mesh(new THREE.BoxGeometry(.08,2.3,1.8),new THREE.MeshStandardMaterial({color:0x9aa4b0,roughness:.6,metalness:.2}));leaf.name=`${id}_leaf_added`;leaf.position.set(x,1.15,4.2);root.add(leaf);let cur=0,target=0;doors[id]={set(open){target=+open;},update(dt){cur=lerp(cur,target,Math.min(1,dt/.8));leaf.position.y=1.15+2.3*cur;}};}
+  const fan=new THREE.Group();fan.name='ExtractorFan_added';fan.position.set(1,2.45,0);const blades=new THREE.Group();for(let i=0;i<4;i++){const b=new THREE.Mesh(new THREE.BoxGeometry(.9,.015,.18),new THREE.MeshStandardMaterial({color:0xb9c2cf,side:THREE.DoubleSide}));b.position.set(Math.cos(i*Math.PI/2)*.26,0,Math.sin(i*Math.PI/2)*.26);b.rotation.y=-i*Math.PI/2;blades.add(b);}fan.add(blades);scene.add(fan);let pct=0;
+  const fanApi={set(v){pct=Math.max(0,Math.min(100,Number(v)||0));},update(dt){blades.rotation.y+=dt*2*Math.PI*6*pct/100;}};
+  const units=new Map();root.traverse(o=>{if(!o.isMesh||!o.name.startsWith('Unit_'))return;const id=o.name.split('_').slice(0,2).join('_');if(o.name.endsWith('_coverage'))units.set(id,{disc:o,state:'NORMAL',reading:{pm25:0,quality:'—'},texture:null,canvas:null});});
+  for(const [id,u] of units){const screen=root.getObjectByName(`${id}_OLED_screen`);if(screen){const c=document.createElement('canvas');c.width=128;c.height=64;const tex=new THREE.CanvasTexture(c);screen.material=new THREE.MeshBasicMaterial({map:tex});u.screen=screen;u.canvas=c;u.texture=tex;}}
+  const pulses=[];root.traverse(o=>{if(o.name==='Wifi_pulse_in'||o.name==='Wifi_pulse_out')pulses.push(o);});
+  const machines={};for(const id of ['P1','P2','P3','P4']){const meshes=[];root.traverse(o=>{if(o.name===`CNC${id==='P1'?1:2}_arm`||o.name==='Tour_carriage')meshes.push(o);});let on=false;machines[id]={set(v){on=!!v;},update(t){if(on)for(const m of meshes){if(m.name==='Tour_carriage')m.position.z+=Math.sin(t* Math.PI)*.003;else m.rotation.y=.15*Math.sin(t* Math.PI);}}};}
+  function applySky({hour=12,rain=0}){const elev=Math.sin((hour-6)*Math.PI/12);const sunAmt=Math.max(0,elev);sun.position.set(20*Math.cos(hour*Math.PI/12),Math.max(1,30*sunAmt),-20);sun.intensity=2.4*sunAmt*(1-.6*Math.min(1,rain/4));hemi.intensity=.25+sunAmt;if(scene.background?.isColor)scene.background.setHSL(0.58,0.45,0.06+0.34*sunAmt);}
+  // Reuse the lights loadScene created; only fall back if they are missing (no second sun).
+  const sun=sceneSun??new THREE.DirectionalLight(0xffffff,1),hemi=sceneHemi??new THREE.HemisphereLight(0xbfd4ff,0x2a2f38,1);
+  if(!sceneSun)scene.add(sun); if(!sceneHemi)scene.add(hemi);
+  function update(dt,now=0){win.update(dt);Object.values(doors).forEach(x=>x.update(dt));fanApi.update(dt);for(const [id,u] of units){const alert=ALERT.has(u.state);const color=STATE_COLOR[u.state]||STATE_COLOR.NORMAL;u.disc.material.color.set(color);if(u.disc.material.emissive){u.disc.material.emissive.set(alert?color:'#000000');u.disc.material.emissiveIntensity=alert?.6+.4*Math.sin(now*4):0;}if(u.canvas&&now%2<dt){const c=u.canvas.getContext('2d');c.fillStyle='#111827';c.fillRect(0,0,128,64);c.fillStyle='#dce7f3';c.font='13px sans-serif';c.fillText(`${id.slice(-2)} ${Number(u.reading.pm25||0).toFixed(0)} ${(u.state||'NORMAL').slice(0,4)}`,4,36);u.texture.needsUpdate=true;}}for(const p of pulses){const phase=(now%5)/5;p.scale.setScalar(.2+1.1*phase);if(p.material){p.material.transparent=true;p.material.opacity=1-phase;}}for(const m of Object.values(machines))m.update(now);}
+  return {win,doors,fan:fanApi,machines,units:{setState(id,state){const u=units.get(id);if(u)u.state=state;},setReading(id,r){const u=units.get(id);if(u)u.reading=r;},update},applySky,pulses:{trigger(){for(const p of pulses){p.visible=true;p.scale.setScalar(.2);}}},update};
+}

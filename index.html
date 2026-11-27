@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EnviroSense-Dust · digital twin</title>
+<link rel="stylesheet" href="/src/app.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <header id="hud">
+    <div class="hud-title">
+      <strong>EnviroSense-Dust</strong>
+      <span class="hud-sub">simulated twin · not a measurement</span>
+    </div>
+    <div class="hud-clock"><span id="clock">09:00</span><span id="speed">10×</span></div>
+    <div class="hud-state"><span id="state-chip">NORMAL</span><span id="quality-chip">TRUSTED</span></div>
+    <nav id="presets" aria-label="camera presets"></nav>
+    <div class="hud-actions">
+      <button id="play-toggle" type="button">Pause</button>
+      <button id="dock-toggle" type="button" aria-expanded="true">Dashboard</button>
+    </div>
+  </header>
+
+  <div id="legend" aria-hidden="true"></div>
+
+  <aside id="dock">
+    <iframe id="dash" src="/dashboard.html" title="EnviroSense dashboard"></iframe>
+  </aside>
+
+  <div id="loading">loading plant…</div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

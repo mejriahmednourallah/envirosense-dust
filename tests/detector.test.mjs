@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Detector, HOLD, minuteMedian } from '../src/sim/detector.js';
+const run=(d,seconds,f)=>{for(let t=d.t;t<seconds;t+=60)d.update({t,...f(t)});};
+test('median ignores spike',()=>assert.equal(minuteMedian([5,5,5,5,5,5,5,5,5,5,5,90]),5));
+test('baseline tracks quiet and ignores a step',()=>{const d=new Detector('Unit_P1');for(let t=0;t<10800;t+=60)d.update({t,cin:8,cout:12,open:false,trusted:true});assert.ok(Math.abs(d.baseIn-8)<.6);d.update({t:10860,cin:40,cout:12,open:false,trusted:true});assert.ok(d.baseIn<12);});
+test('NORMAL on quiet room',()=>{const d=new Detector('Unit_W1');run(d,3600,()=>({cin:8,cout:12,open:false,trusted:true}));assert.equal(d.state,'NORMAL');});
+test('outdoor high then ingress candidate',()=>{const d=new Detector('Unit_P1');run(d,3600,()=>({cin:6,cout:12,open:false,trusted:true}));run(d,5400,t=>({cin:6+(t-3600)/600,cout:95,open:t>4000,trusted:true}));assert.ok(['INGRESS_OPEN','INGRESS_RISK','OUTDOOR_HIGH'].includes(d.state),d.state);});
+test('indoor source beats outdoor max',()=>{const d=new Detector('Unit_P1');run(d,3600,()=>({cin:8,cout:12,open:false,trusted:true}));run(d,5400,t=>({cin:Math.min(80,8+(t-3600)/60*1.5),cout:14,open:false,trusted:true}));assert.equal(d.state,'INDOOR_SOURCE');assert.ok(d.events.at(-1).cin>20);});
+test('data fault and hold gates',()=>{const d=new Detector('Unit_P1');run(d,600,t=>({cin:60,cout:95,open:true,trusted:t<300}));assert.equal(d.state,'DATA_FAULT');const x=new Detector('Unit_P1');run(x,3600,()=>({cin:8,cout:12,open:false,trusted:true}));x.update({t:3660,cin:8,cout:60,open:false,trusted:true});assert.equal(x.state,'NORMAL');run(x,3660+HOLD.OUTDOOR_HIGH+5,()=>({cin:8,cout:60,open:false,trusted:true}));assert.equal(x.state,'OUTDOOR_HIGH');});

@@ -1,0 +1,100 @@
+// Hand-rolled canvas line chart, dependency-free so node --test can drive it with a stub ctx.
+// Never reads properties off ctx — writes and calls only — so a Proxy-recording stub works.
+
+export const STATE_COLOR = {
+  NORMAL: '#2f9e6b',
+  OUTDOOR_HIGH: '#e0a63a',
+  INGRESS_RISK: '#ef8a3c',
+  INGRESS_OPEN: '#d9483c',
+  INGRESS_LEAK: '#b03a8a',
+  INDOOR_SOURCE: '#8a5cd6',
+  RECOVERY: '#3f8fd0',
+  DATA_FAULT: '#7a8290',
+  OPEN: '#d9483c',
+};
+
+const GRID = [20, 40, 60, 80, 100];
+const PM_MAX = 120;
+const SERIES = [['out', '#e0a63a'], ['in', '#3f8fd0']];
+
+export function drawChart(ctx, {
+  w, h,
+  series = { t: [], out: [], in: [] },
+  band = null,            // [tOpen, tClose] in series-time seconds, shaded where window was open
+  strip = [],             // [{t, state}] published detector states over time
+  now = null,             // vertical 'now' cursor, same time base as series.t
+}) {
+  const padL = 28, padR = 6, padT = 14, padB = 26;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const t = series.t, n = t.length;
+  const t0 = n > 1 ? t[0] : 0, t1 = n > 1 ? t[n - 1] : t0 + 120;
+  const x = (tt) => padL + (Math.min(t1, Math.max(t0, tt)) - t0) / (t1 - t0) * plotW;
+  const y = (c) => padT + plotH * (1 - Math.min(PM_MAX, Math.max(0, c)) / PM_MAX);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#232a36';
+  ctx.fillStyle = '#8b95a5';
+  for (const g of GRID) {
+    const gy = y(g);
+    ctx.beginPath();
+    ctx.moveTo(padL, gy);
+    ctx.lineTo(w - padR, gy);
+    ctx.stroke();
+    ctx.fillText(String(g), padL - 4, gy);
+  }
+
+  if (band) {
+    const bx = x(band[0]), bw = x(band[1]) - bx;
+    if (bw > 0) {
+      ctx.fillStyle = 'rgba(217, 72, 60, 0.16)';
+      ctx.fillRect(bx, padT, bw, plotH);
+    }
+  }
+
+  for (const [key, color] of SERIES) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const px = x(t[i]), py = y(series[key]?.[i] ?? 0);
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = '10px monospace';
+  ctx.fillStyle = '#e0a63a';
+  ctx.fillText('— outdoor', padL + 34, 2);
+  ctx.fillStyle = '#3f8fd0';
+  ctx.fillText('— indoor', padL + 104, 2);
+
+  if (now != null && n > 1) {
+    ctx.strokeStyle = '#e6e9ef';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x(now), padT);
+    ctx.lineTo(x(now), padT + plotH);
+    ctx.stroke();
+  }
+
+  // state strip along the bottom edge of the plot
+  const sy = padT + plotH + 8, sh = 9;
+  ctx.fillStyle = '#1a2030';
+  ctx.fillRect(padL, sy, plotW, sh);
+  for (let i = 0; i < strip.length; i++) {
+    const s = strip[i];
+    const e = i < strip.length - 1 ? strip[i + 1].t : (now ?? t1);
+    const sx = x(Math.max(t0, s.t)), sw = x(Math.min(t1, e)) - sx;
+    if (sw > 0) {
+      ctx.fillStyle = STATE_COLOR[s.state] ?? '#7a8290';
+      ctx.fillRect(sx, sy, sw, sh);
+    }
+  }
+}

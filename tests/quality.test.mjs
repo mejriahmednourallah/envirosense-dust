@@ -1,0 +1,5 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { quality, buildSensors } from '../src/sim/sensors.js';
+test('table VI thresholds',()=>{ assert.equal(quality({T:25,rh:50,fanClean:false,stuck:false}).status,'TRUSTED'); assert.equal(quality({T:25,rh:88,fanClean:false,stuck:false}).status,'CAUTION'); assert.equal(quality({T:25,rh:97,fanClean:false,stuck:false}).status,'UNTRUSTED'); assert.equal(quality({T:45,rh:50,fanClean:false,stuck:false}).status,'UNTRUSTED'); assert.equal(quality({T:25,rh:50,fanClean:true,stuck:false}).status,'CAUTION'); assert.equal(quality({T:25,rh:50,fanClean:false,stuck:true}).status,'UNTRUSTED'); });
+test('builds ten deterministic sensors with room sources',()=>{ const make=seed=>buildSensors({seed,zones:{ATELIER:{T:21,pm25:7},MAGASIN:{T:19,pm25:5}},weather:{Tout:14,pm25:12}}); const a=make(3),b=make(3),c=make(4); assert.equal(Object.keys(a).length,10); assert.deepEqual(a.Unit_P1.bias,b.Unit_P1.bias); assert.notDeepEqual(a.Unit_P1.bias,c.Unit_P1.bias); assert.ok(Number.isFinite(a.Node_IN.sample().pm25)); });
