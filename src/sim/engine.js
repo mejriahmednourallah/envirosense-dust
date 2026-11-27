@@ -325,9 +325,16 @@ export class Engine {
       s.t.push(this.t);
       s.out.push(Number(this.weather.pm25.toFixed(2)));
       s.in.push(Number(this.zones[z].pm25.toFixed(2)));
+      s.tOut = s.tOut ?? []; s.tIn = s.tIn ?? []; s.rhOut = s.rhOut ?? []; s.rhIn = s.rhIn ?? [];
+      s.tOut.push(Number(this.weather.Tout.toFixed(2)));
+      s.tIn.push(Number(this.zones[z].T.toFixed(2)));
+      s.rhOut.push(Number(rhFromW(this.weather.Tout, this.weather.wOut).toFixed(1)));
+      s.rhIn.push(Number(rhFromW(this.zones[z].T, this.zones[z].w).toFixed(1)));
       s.bound = s.bound ?? [];
       s.bound.push(this.boundByZone?.[z] == null ? null : Number(this.boundByZone[z].toFixed(1)));
-      if (s.t.length > 300) { s.t.shift(); s.out.shift(); s.in.shift(); s.bound.shift(); }
+      if (s.t.length > 300) {
+        for (const k of ['t', 'out', 'in', 'bound', 'tOut', 'tIn', 'rhOut', 'rhIn']) s[k].shift();
+      }
     }
   }
 
@@ -415,6 +422,10 @@ export class Engine {
         out: this.series[zoneId].out,
         in: this.series[zoneId].in,
         bound: this.series[zoneId].bound ?? [],
+        tOut: this.series[zoneId].tOut ?? [],
+        tIn: this.series[zoneId].tIn ?? [],
+        rhOut: this.series[zoneId].rhOut ?? [],
+        rhIn: this.series[zoneId].rhIn ?? [],
       },
     };
   }

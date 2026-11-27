@@ -28,6 +28,15 @@ const hhmm = (t) => { const s = wrap(t); return `${p2(s / 3600)}:${p2((s % 3600)
 const hms = (t) => { const s = wrap(t); return `${p2(s / 3600)}:${p2((s % 3600) / 60)}:${p2(s % 60)}`; };
 
 const mock = window.parent === window;
+
+// Which quantity the chart plots. `key` null means the PM pair (and its detector bound).
+const METRICS = {
+  pm: { key: null, max: null, grid: null, digits: 0 },
+  temp: { key: ['tOut', 'tIn'], max: 35, grid: [5, 10, 15, 20, 25, 30, 35], digits: 0 },
+  rh: { key: ['rhOut', 'rhIn'], max: 100, grid: [20, 40, 60, 80, 100], digits: 0 },
+};
+let metric = 'pm';
+let lastFrame = null;
 window.__sent = [];
 let playing = false;
 
@@ -74,6 +83,14 @@ for (const [id, type, payload] of [
 ]) $(id).onclick = () => post(type, payload);
 
 $('fan').oninput = (e) => { $('fan-val').textContent = `${e.target.value} %`; post('fan', { pct: +e.target.value }); };
+
+for (const b of document.querySelectorAll('#metric-tabs button')) {
+  b.onclick = () => {
+    metric = b.dataset.metric;
+    for (const o of document.querySelectorAll('#metric-tabs button')) o.classList.toggle('on', o === b);
+    lastFrame && render(lastFrame);
+  };
+}
 for (const id of MACHINES) $('m-' + id).onchange = (e) => post('machine', { id, on: e.target.checked });
 
 $('wind').oninput = (e) => { $('wind-val').textContent = `${e.target.value} m/s`; post('weather', { wind: +e.target.value }); };
@@ -88,6 +105,7 @@ $('model-toggle').onclick = () => { modelOn = !modelOn; post('model', { on: mode
 
 // ---- render ---------------------------------------------------------------
 function render(f) {
+  lastFrame = f;
   playing = !!f.playing;
   $('clock').textContent = hhmm(f.t);
   syncUnits(f.units, f.selected);
@@ -125,13 +143,22 @@ function render(f) {
   }
   const ctx = cv.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // The same chart draws PM2.5, temperature or humidity; temperature is a first-class reading
+  // here, not a side note in the tiles.
+  const m = METRICS[metric];
+  const plot = m.key
+    ? { t: f.series.t, out: f.series[m.key[0]] ?? [], in: f.series[m.key[1]] ?? [] }
+    : f.series;
   drawChart(ctx, {
     w: cssW, h: cssH,
-    series: f.series,
-    bound: f.series.bound ?? [],
+    series: plot,
+    bound: m.key ? [] : (f.series.bound ?? []),
     band,
     now: f.t,
     strip: f.events.filter((e) => e.state !== 'OPEN').map((e) => ({ t: e.t, state: e.state })),
+    max: m.max,
+    gridLines: m.grid,
+    digits: m.digits,
   });
 
   const tl = $('timeline');

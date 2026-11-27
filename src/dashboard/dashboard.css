@@ -57,6 +57,21 @@ select {
 #controls h2 { position: sticky; top: 0; background: #0f141c; }
 
 /* supervisor view: one narrow column becomes a multi-column site */
+#metric-tabs { float: right; display: inline-flex; gap: 4px; }
+#metric-tabs button {
+  font: inherit;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid #2c3644;
+  background: #121821;
+  color: #9aa7b8;
+  cursor: pointer;
+}
+#metric-tabs button.on { background: #1c2b3d; color: #dbe6f3; border-color: #3f8fd0; }
+
 @media (min-width: 900px) {
   #dash-grid {
     display: grid;

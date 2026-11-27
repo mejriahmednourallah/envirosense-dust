@@ -24,6 +24,9 @@ export function drawChart(ctx, {
   band = null,            // [tOpen, tClose] in series-time seconds, shaded where window was open
   strip = [],             // [{t, state}] published detector states over time
   now = null,             // vertical 'now' cursor, same time base as series.t
+  max = null,             // fixed scale ceiling; null keeps the PM auto-scale
+  gridLines = null,       // explicit gridlines for another unit (°C, %)
+  digits = 0,             // label decimals
 }) {
   const padL = 28, padR = 6, padT = 14, padB = 26;
   const plotW = w - padL - padR, plotH = h - padT - padB;
@@ -33,8 +36,8 @@ export function drawChart(ctx, {
   // Scale above the reference grid when an episode goes past 100 µg/m³ instead of clipping it.
   const values = [...(series?.out ?? []), ...(series?.in ?? [])].filter(Number.isFinite);
   const dataMax = values.length ? Math.max(...values) : 0;
-  const pmMax = dataMax > 100 ? Math.ceil(dataMax / 20) * 20 : PM_MAX;
-  const grid = pmMax > PM_MAX ? [...GRID, ...Array.from({ length: (pmMax - PM_MAX) / 20 }, (_, i) => PM_MAX + 20 * (i + 1))] : GRID;
+  const pmMax = max ?? (dataMax > 100 ? Math.ceil(dataMax / 20) * 20 : PM_MAX);
+  const grid = gridLines ?? (pmMax > PM_MAX ? [...GRID, ...Array.from({ length: (pmMax - PM_MAX) / 20 }, (_, i) => PM_MAX + 20 * (i + 1))] : GRID);
   const y = (c) => padT + plotH * (1 - Math.min(pmMax, Math.max(0, c)) / pmMax);
 
   ctx.clearRect(0, 0, w, h);
@@ -51,7 +54,7 @@ export function drawChart(ctx, {
     ctx.moveTo(padL, gy);
     ctx.lineTo(w - padR, gy);
     ctx.stroke();
-    ctx.fillText(String(g), padL - 4, gy);
+    ctx.fillText(g.toFixed(digits), padL - 4, gy);
   }
 
   if (band) {
