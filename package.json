@@ -1,0 +1,23 @@
+{
+  "name": "envirosense-twin",
+  "version": "0.1.0",
+  "description": "EnviroSense-Dust digital twin",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/",
+    "dev": "vite",
+    "build": "vite build",
+    "check": "node scripts/check.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": "true",
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.6"
+  }
+}
