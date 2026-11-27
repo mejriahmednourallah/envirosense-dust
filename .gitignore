@@ -4,3 +4,4 @@ dist
 data
 .venv
 py/.venv
+docs/_print.html

@@ -1,114 +1,203 @@
-# EnviroSense-Dust · digital twin
+# EnviroSense-Dust — digital twin
 
-Browser digital twin of an air-quality monitoring installation, built from the Phase-2
-Blender scene and driven by a physically-plausible simulation: diurnal weather, room heat and
-humidity balance, dust mass balance with a ventilation network, sensor error models, and the
-eight-state dust-ingress detector from the prototype report. An HTML dashboard in an iframe
-reads the state and **changes the environment** — it opens the window, rolls the doors, runs
-the extractor fan and switches machines on.
+**A dust-monitored production atelier, rebuilt as an executable model: 3D plant, physics,
+eight-state detector, operator console, MQTT backend and a trained forecast — all inspectable.**
 
-Everything in the dashboard is *simulated*. It is not a measurement, not a calibration, and not
-a substitute for the experimental plan in the report.
+[**Live demo**](https://envirosense-dust-twin.vercel.app/) · [Technical report (PDF)](docs/EnviroSense_Dust_Technical_Report.pdf) · [Demo script](docs/DEMO_SCRIPT.md)
 
-## Run
+![Supervisor view](docs/shots/16-supervisor-live.png)
+
+---
+
+## What it is
+
+Eight optical dust nodes over three rooms, an extractor fan, one operable window, two doors and four
+machine tools. The building is loaded from the team's own Blender export — 1,044 meshes, no
+conversion — and every room is solved as a lumped mass and energy balance at one-minute resolution.
+The sensors are simulated with their real non-idealities, and the same stream that would come off an
+MQTT broker feeds a classifier, a console and a forecasting model.
+
+Press a button and the plant reacts: the sash slides, the fan spins, the CNC arm swings, the room
+cools, the dust thins, and the panel confirms the change **from plant state**, not from a promise.
+
+> Labelled **simulated twin · not a measurement** wherever it appears. It reproduces the behaviour
+> of the installation; it is not a calibration of it.
+
+---
+
+## Thirty seconds
 
 ```bash
 npm install
-npm run dev        # http://127.0.0.1:5173
-npm test           # unit tests (node --test)
-npm run check      # headless scenario acceptance (S1..S6)
-npm run build      # static dist/
+npm run dev          # http://127.0.0.1:5173
 ```
+
+Open it, set the speed to **60×**, and wait. At 09:20 a dust storm arrives outside; at 09:30 the
+window opens by itself and the room starts filling. Press **Start extractor** and watch it clear.
+
+Optional backend — MQTT, database and the forecast model:
+
+```bash
+npm run broker                            # aedes on 1883 + 9001
+py/.venv/bin/python -m py.gateway.main    # ingest, detect, forecast
+```
+
+---
 
 ## What is modelled
 
-| Domain | Model | Where |
+| layer | detail | where |
 |---|---|---|
-| Weather | solar position for 8 Nov at 37.27 °N, diurnal T (16.5 ± 4 K, max 15:00), wind gusts, rain episodes, boundary-layer dust cycle, wet deposition | `src/sim/weather.js` |
-| Airflow | stack flow `(1/3)Cd·A·√(2ghΔT/T̄)`, single-sided wind, interior doorway exchange, 0.3 ACH shell leakage, 0–1200 m³/h extractor | `src/sim/airflow.js` |
-| Heat/humidity | lumped capacitance per room, UA from the geometry, internal gains, sol-air roof gain, humidity transported as mixing ratio (RH derived) | `src/sim/thermal.js`, `src/sim/psychro.js` |
-| Dust | `V·dC/dt = ΣQ·P·C_in − (Q_out + kV/3600)·C + G`, P = 0.8 outside / 1.0 through doors, k = 0.3 /h | `src/sim/dust.js` |
-| Sensors | SPS30 gain/offset/noise/packet loss plus hygroscopic growth (none below 60 % RH, ×1.25 at 80 %, ×1.63 at 90 %), SHT31 noise plus self-heating, reed debounce, Table-VI quality flags, injected faults | `src/sim/sensors.js` |
-| Detector | 8 states, EWMA baselines (τ 60 min), 1-min medians, Table-VII thresholds and hold times, evidence per event | `src/sim/detector.js` |
+| **psychrometrics** | Magnus saturation pressure, mixing ratio, dew point, enthalpy | `src/sim/psychro.js` |
+| **weather** | solar position for 8 Nov at 37.27 °N, diurnal T (16.5 ± 4 K, max 15:00), wind gusts, rain, boundary-layer dust cycle, wet deposition | `src/sim/weather.js` |
+| **airflow** | stack flow `(1/3)·Cd·A·√(2ghΔT/T̄)`, single-sided wind, doorway exchange, 0.3 ACH shell leakage, 0–1200 m³/h extractor | `src/sim/airflow.js` |
+| **thermal** | lumped capacitance per room, UA from geometry, internal gains, sol-air roof gain, humidity as mixing ratio | `src/sim/thermal.js` |
+| **dust** | `V·dC/dt = ΣQ·P·C_in − (Q_out + kV/3600)·C + G`, P = 0.8 outside / 1.0 through doors, k = 0.3 /h | `src/sim/dust.js` |
+| **sensors** | SPS30 gain/offset/noise/packet loss with hygroscopic growth (×1.25 at 80 %, ×1.63 at 90 %), SHT31 noise and self-heating, reed debounce, quality flags, injected faults | `src/sim/sensors.js` |
+| **detector** | 8 states, EWMA baselines (τ 60 min), 1-minute medians, report thresholds and hold times, evidence per event | `src/sim/detector.js` |
+| **comfort** | 17–26 °C, 30–65 % RH, dew point, and a recommendation computed from *whether outside air would help* | `src/sim/engine.js` |
+| **control** | manual buttons, or `auto` which runs the same rules and logs every decision with its reason | `src/sim/engine.js` |
 
-## Controls that change the environment
+### The eight states
 
-| Control | Physics effect | Visible effect |
+`NORMAL` · `OUTDOOR_HIGH` · `INGRESS_RISK` · `INGRESS_OPEN` · `INGRESS_LEAK` · `INDOOR_SOURCE` ·
+`RECOVERY` · `DATA_FAULT`
+
+The panel lists the five conditions behind each classification — ordinal evidence, not a
+probability. Above **90 % RH** the classifier suspends itself: a damp sensor is not a trustworthy one.
+
+Key numbers: closed-room steady state **4.8 µg/m³**; extractor at 100 % → **~7 ACH**, τ ≈ **17 min**;
+window open → **2.3–3.8 ACH**.
+
+---
+
+## Ten scenarios, all asserted
+
+Every scenario runs 300 simulated minutes from 09:00 with a fixed seed, and `npm run check` asserts
+its expected classification.
+
+| # | scenario | expected |
 |---|---|---|
-| Window W1 | atelier λ 0.3 → ~2.3 /h | sash slides, reed LED flips, glass clears |
-| Doors P1/P2 | interior openings 4.14 m² | roller leaves slide up |
-| Extractor fan | λ up to +3.3 /h | 4-blade fan spins, dust decays in ~35 min |
-| Machines P1–P4 | +800 W and +60 µg/m³/h each | machine arms move |
-| Weather overrides | wind, rain, injected dust events | sun dims, sky darkens |
+| 1 | calm day, everything shut | nothing |
+| 2 | storm outside, everything shut | leak or nothing |
+| 3 | storm outside, window opens | ingress open |
+| 4 | a machine starts indoors | indoor source |
+| 5 | a sensor drops out | data fault |
+| 6 | window open, clean air | nothing |
+| 7 | indoor source while dust lingers outside | mixed |
+| 8 | three openings during a long storm | ingress open |
+| 9 | humid air at 94 % RH | data fault |
+| 10 | heat swings and sensor drift, no dust | nothing |
 
-## The operator loop
+![Scenario matrix](docs/shots/scenarios/contact-sheet.png)
 
-The dashboard is written for a person on shift, not for a wall display:
+---
 
-1. **Alert** — when the detector publishes a state that needs a decision (ingress risk/open/leak,
-   indoor source, data fault) the panel opens a card naming the unit, the reason in plain words,
-   the evidence (indoor, outdoor, both baselines, opening state, fan, live ACH) and the purge time
-   at the current air-exchange rate.
-2. **Choice** — the card offers only the actions that would actually address that state:
-   *Close W1*, *Start extractor*, *Stop machines*, or *Acknowledge* for a sensor fault.
-3. **Proof** — the action is posted to the 3D app, which applies it and echoes it back: the sash
-   moves, the fan spins, a toast reads `Operator · W1 closed`, and the card turns green with
-   `✓ confirmed — W1 closed · ventilation 0.30 ACH · ingress path shut`. Confirmation is read from
-   the plant state, not assumed; if nothing changes within 5 s the card says so.
-4. **Record** — every operator action is written into the event timeline in blue, next to the
-   detector's own events.
+## The forecast model
 
-## Demo script (about 60 seconds)
+Trained on the **UCI Beijing Multi-Site Air Quality** dataset — 12 stations, 401,307 hourly rows —
+and exported as plain JSON that both Python and the browser evaluate identically (**< 1e-6**).
 
-1. Open the page; it starts on scenario **S3** at 09:00.
-2. Click **60×** in the control deck (or leave it: the header shows the speed).
-3. At ~09:20 the outdoor dust event starts: `OUTDOOR HIGH` on the warehouse units.
-4. At ~09:28 W1 opens by itself and the atelier starts ingesting dust — the floor discs turn red,
-   the air visibly hazes, and the alert card appears at the top of the panel.
-5. Press **Start extractor**: the fan blades spin up, the duct glows, ventilation jumps from ~1.5
-   to ~7 ACH, and the card confirms it.
-6. Watch the indoor line fall; the detector walks to `RECOVERY`, then `NORMAL`.
+| lead | model MAE | persistence MAE | gain |
+|-----:|----------:|----------------:|-----:|
+| 0.5 h | 5.07 | 5.03 | −0.04 |
+| **1 h** | **9.80** | **10.07** | **+0.27** |
+| 2 h | 15.91 | 16.30 | +0.40 |
+| 3 h | 20.52 | 21.13 | +0.61 |
+| 6 h | 30.23 | 31.94 | +1.70 |
 
-## Backend: MQTT pipeline and the trained model
+A 30-minute target on hourly data is an interpolation, so persistence is near-oracle there. The
+pipeline deploys the **shortest horizon that genuinely beats persistence** — and deploys nothing when
+none does. In `model` mode the twin's outdoor boundary relaxes toward that forecast.
 
-The browser publishes telemetry; a Python gateway consumes it, decides, and answers.
+---
+
+## Architecture
 
 ```
-twin (browser)  --aotn/bizerte/<node>/telemetry-->  mosquitto 1883 / 9001
-                                                         |
-                              py/gateway/main.py  (paho, SQLite data/gateway.db)
-                              ├─ 8-state v2 detector per unit  -> aotn/bizerte/events
-                              ├─ alert classes only            -> aotn/bizerte/alerts
-                              └─ trained PM2.5 forecast        -> aotn/bizerte/forecast
-                                                         |
-twin (browser)  <---- events / alerts / forecast --------+  (chips, timeline, environment)
+ three.js plant ──▶ Engine (psychro · weather · airflow · thermal · dust · sensors · detector)
+       │                    │
+       │                    └── 1 Hz frames ──▶ dashboard iframe (postMessage, allow-listed)
+       │                                              │
+       └──────────── actuators (sash, doors, fan, machines, laptop screen)
+                                                      │ commands
+                                                      ▼
+                    MQTT ──▶ py/gateway ──▶ SQLite ──▶ events · alerts · forecast ──▶ panel
 ```
 
-Run it while the page is open:
+The browser and the gateway each run their own detector, on purpose: the JavaScript one drives the
+screen, the Python one proves the logic is a specification rather than a UI artefact.
 
-```bash
-npm run dev                      # or: npm run build && npm run preview
-py/.venv/bin/python -m py.gateway.main
-```
+---
 
-What was verified end to end on 2026-11-27:
+## Verification
 
 | check | result |
 |---|---|
-| telemetry accepted over MQTT | 231+ rows in `data/gateway.db`, 9 nodes, tcp 1883 and ws 9001 |
-| detector events returned to the page | `gateway · 72 events · 1s` chip; classes NORMAL / OUTDOOR_HIGH / INGRESS_RISK / … |
-| trained model forecasting live | `1-h forecast 99 (80–118) µg/m³ · RMSE 19`, 21 forecast rows written |
-| model drives the environment | outdoor PM2.5 12 → 60 → 84 → 93 → 98.5 (target 98.7) after pressing `environment: model` |
-| cross-language parity | Python and JS evaluate `model.json` identically to < 1e-6 on 20 held-out rows |
+| unit tests | **80 / 80** |
+| scenario assertions | **10 / 10** |
+| Python detector tests | **5 / 5** |
+| model export vs sklearn | **parity ok** |
+| Python vs JS model output | **< 1e-6** |
+| MQTT round trip | tcp **1883** + ws **9001** |
 
-The gateway advances on its own step counter (one detector step per 2 s) because the twin publishes
-*simulated* timestamps at up to 60× real time. Hold times stay meaningful at any speed.
+```bash
+npm test          # 80 unit tests
+npm run check     # scenario assertions
+npm run build     # static dist/
+```
 
-The model card — including why the 30-minute horizon is skipped and what the gain is worth — is
-`py/train/model_card.md`.
+---
 
-## Known limits
+## Dashboard, in one table
 
-Single well-mixed zone per room (no stratification, no CFD); the cutaway's missing south façade
-is treated as closed; only airborne PM2.5/PM10 is modelled (no deposited dust); detector
-thresholds are the report's untuned initial values; everything is in-silico.
+| control | effect |
+|---|---|
+| window W1 | sash slides 0.82 m, λ 0.3 → ~2.3 /h, reed LED red/green |
+| doors P1/P2 | leaf rises, interior openings 4.14 m² |
+| extractor | blades spin, λ up to +3.3 /h, duct glows |
+| machines P1–P4 | +800 W and +60 µg/m³/h each, arms and carriage move |
+| wind / rain / dust event | resuspension, wet removal, injected episode |
+| scenario · speed · pause | load S1–S10, 1×/10×/60×, freeze the clock |
+| environment | boundary from physics, or from the trained forecast |
+| auto | the plant runs the ingress and comfort rules, logging each decision |
+| chart tabs | PM2.5 · temperature · humidity, each with its own scale |
+| Dashboard / hide panel / Esc | zoomed supervisor view, collapse, leave |
+| drag the panel edge | resize 420 px → 92 % of the window, remembered |
+
+---
+
+## Tech
+
+`three.js 0.170` · `Vite 6` · vanilla JS modules (no framework) · hand-rolled canvas chart ·
+`node --test` · MQTT (`mosquitto` / `aedes`, `paho-mqtt`) · SQLite · `scikit-learn` · Vercel
+
+---
+
+## Honest limits
+
+- Single well-mixed zone per room — no stratification, no CFD.
+- Airborne PM2.5/PM10 only; deposition is a simple term, not an inventory.
+- The detector's thresholds are the report's untuned initial values; the comfort band is a workplace
+  norm chosen here.
+- The forecast is trained on Beijing data applied to a Bizerte twin — a plausible boundary
+  condition, not a local forecast. The gain over persistence is real but modest.
+- The deployed static site has no broker; the twin simulates fully and the chips read `gateway —`
+  rather than inventing values.
+- The 28 MB OBJ at 1,019 draw calls is the performance ceiling. It stays byte-identical to the source
+  export because picking and every actuator resolve objects by name.
+
+---
+
+## Layout
+
+```
+src/sim/       psychro · weather · airflow · thermal · dust · sensors · detector · engine · scenarios
+src/           scene · actuators · dustfx · bridge · model · main
+src/dashboard/ panel · chart · styles
+py/train/      dataset, training, export, parity, model card
+py/gateway/    ingest · detector · model · publisher
+tests/         80 tests + model parity fixture
+scripts/       scenario checker · PDF builder · MQTT smoke test
+docs/          report (PDF) · demo script · plan · screenshots
+```
