@@ -1,5 +1,6 @@
 import { loadScene } from './scene.js';
 import { makeActuators, STATE_COLOR } from './actuators.js';
+import { createDustFX } from './dustfx.js';
 import { Engine, DT } from './sim/engine.js';
 import { parseInbound, send } from './bridge.js';
 import { hhmm } from './sim/clock.js';
@@ -15,15 +16,27 @@ const engine = new Engine({ seed: 11, startHour: 9, scenario: 'S3' });
 engine.loadScenario('S3');
 
 let actuators = null;
+let dustFX = null;   // declared before the try: assigning inside it would hit the TDZ
 try {
   actuators = makeActuators({ scene: app.scene, root: app.root, sun: app.sun, hemi: app.hemi });
+  dustFX = createDustFX(app.scene);
 } catch (err) {
   console.warn('actuators unavailable', err);
+  (window.__errs ??= []).push(`actuators: ${err && err.message ? err.message : err}`);
 }
 
 let selected = 'Unit_P1';
 let dashReady = false;
 let publishAcc = 0;
+
+function toast(text, kind = 'info') {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  t.textContent = text;
+  t.className = `show ${kind}`;
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => { t.className = ''; }, 3200);
+}
 
 // ---- HUD -------------------------------------------------------------------
 const nav = el('presets');
@@ -41,9 +54,8 @@ if (el('legend')) {
     .join('');
 }
 el('dock-toggle').addEventListener('click', () => {
-  const open = document.body.classList.toggle('dock-open');
-  document.body.classList.toggle('dock-closed', !open);
-  el('dock-toggle').setAttribute('aria-expanded', String(open));
+  const closed = document.body.classList.toggle('dock-closed');
+  el('dock-toggle').setAttribute('aria-expanded', String(!closed));
 });
 el('play-toggle').addEventListener('click', () => {
   engine.apply({ type: 'play', on: !engine.playing });
@@ -76,12 +88,24 @@ addEventListener('message', (e) => {
   if (c.type === 'focus') { select(c.id); return; }
   if (c.type === 'camera') { app.go?.(c.preset); return; }
   engine.apply(c);
+  const said = {
+    window: `W1 ${c.open ? 'opened' : 'closed'}`,
+    door: `door ${c.id} ${c.open ? 'opened' : 'closed'}`,
+    fan: `extractor ${c.pct}%`,
+    machine: `${c.id} ${c.on ? 'started' : 'stopped'}`,
+    weather: 'weather override',
+    scenario: `scenario ${c.id}`,
+    inject: `fault injected`,
+  }[c.type];
+  if (said) {
+    engine.eventLog.push({ t: engine.t, unitId: 'OPERATOR', state: 'ACTION', cin: engine.zones.ATELIER.pm25, cout: engine.weather.pm25, note: said });
+    toast(`Operator · ${said}`, 'action');
+  }
   syncActuators(0, true);
   publish();
 });
 
 function publish() {
-  if (!dashReady) return;
   send(dash.contentWindow, engine.view(selected), location.origin);
 }
 
@@ -107,8 +131,18 @@ function syncActuators(dt, force = false) {
       seen.states[id] = det.state;
     }
   }
+  for (const [id, u] of Object.entries(engine.units)) {
+    if (u.sample) actuators.units?.setReading?.(id, { pm25: u.sample.pm25, quality: u.sample.quality });
+  }
   actuators.applySky?.({ hour: engine.hour, rain: engine.weather.rain });
   actuators.update?.(dt, engine.t);
+  dustFX?.update(dt, {
+    ATELIER: engine.zones.ATELIER.pm25,
+    MAGASIN: engine.zones.MAGASIN.pm25,
+  }, {
+    ATELIER: engine.ach?.ATELIER ?? 0.3,
+    MAGASIN: engine.ach?.MAGASIN ?? 0.3,
+  });
 }
 
 // ---- loop ------------------------------------------------------------------
@@ -117,7 +151,18 @@ let acc = 0;
 let hudAcc = 0;
 
 function frame(now) {
-  const real = Math.min(0.1, (now - last) / 1000);
+  try {
+    step(now);
+  } catch (err) {
+    (window.__errs ??= []).push(`frame: ${err && err.message ? err.message : err}`);
+    throw err;
+  }
+  requestAnimationFrame(frame);
+}
+
+function step(now) {
+  // 0.35 s clamp: a throttled/background tab still advances instead of stalling.
+  const real = Math.min(0.35, (now - last) / 1000);
   last = now;
 
   if (engine.playing) {
@@ -151,7 +196,6 @@ function frame(now) {
     el('quality-chip').textContent = q;
   }
 
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
@@ -160,6 +204,7 @@ window.__app = {
   ...app,
   engine,
   actuators,
+  dustFX,
   get selected() { return selected; },
   select,
   send: (c) => { engine.apply(c); syncActuators(0, true); publish(); },

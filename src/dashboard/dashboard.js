@@ -1,0 +1,341 @@
+// EnviroSense-Dust dashboard: renders 1 Hz frames from the 3D app over postMessage
+// and posts actuator commands back. Runs standalone (mock mode) when not iframed.
+import { cmd, send } from '../bridge.js';
+import { drawChart, STATE_COLOR } from './chart.js';
+
+const UNITS = ['Unit_P1', 'Unit_P2', 'Unit_P3', 'Unit_P4', 'Unit_W1', 'Unit_W2', 'Unit_W3', 'Unit_W4', 'Node_OUT'];
+const MACHINES = ['P1', 'P2', 'P3', 'P4'];
+const SPEEDS = [1, 10, 60];
+const FLAGS = {
+  'rh-high': 'RH above 80 %',
+  'rh-rising': 'RH changing fast',
+  'fan-clean': 'fan-cleaning window',
+  fanClean: 'fan-cleaning window',
+  dropout: 'no frames for 40 s',
+  stuck: 'stuck values for 60 s',
+  'out-of-range': 'value outside rated range',
+  'out-of-order': 'samples out of order',
+  checksum: 'checksum error',
+  boot: 'first 30 s after boot',
+};
+const word = (f) => FLAGS[f] ?? String(f);
+// sensor faults send null (dropout) — format defensively so one bad frame can't kill the loop
+const num = (v, d = 1) => (v == null || Number.isNaN(v)) ? '—' : v.toFixed(d);
+const $ = (id) => document.getElementById(id);
+const p2 = (n) => String(Math.floor(n)).padStart(2, '0');
+const wrap = (t) => ((t % 86400) + 86400) % 86400;
+const hhmm = (t) => { const s = wrap(t); return `${p2(s / 3600)}:${p2((s % 3600) / 60)}`; };
+const hms = (t) => { const s = wrap(t); return `${p2(s / 3600)}:${p2((s % 3600) / 60)}:${p2(s % 60)}`; };
+
+const mock = window.parent === window;
+window.__sent = [];
+let playing = false;
+
+function post(type, payload = {}) {
+  const msg = cmd(type, payload);
+  window.__sent.push(msg);
+  if (mock) console.log('[mock]', type, payload);
+  else send(window.parent, msg);
+}
+
+// ---- controls -------------------------------------------------------------
+$('collapse').onclick = () => {
+  const c = document.body.classList.toggle('collapsed');
+  $('collapse').textContent = c ? '▸' : '▾';
+  $('collapse').setAttribute('aria-expanded', String(!c));
+};
+
+const sel = $('unit-sel');
+for (const id of UNITS) {
+  const o = document.createElement('option');
+  o.value = id;
+  o.textContent = id === 'Node_OUT' ? 'OUT' : id.replace('Unit_', '');
+  sel.append(o);
+}
+sel.onchange = (e) => post('focus', { id: e.target.value });
+
+for (const [id, type, payload] of [
+  ['win-open', 'window', { open: true }],
+  ['win-close', 'window', { open: false }],
+  ['p1-open', 'door', { id: 'P1', open: true }],
+  ['p1-close', 'door', { id: 'P1', open: false }],
+  ['p2-open', 'door', { id: 'P2', open: true }],
+  ['p2-close', 'door', { id: 'P2', open: false }],
+]) $(id).onclick = () => post(type, payload);
+
+$('fan').oninput = (e) => { $('fan-val').textContent = `${e.target.value} %`; post('fan', { pct: +e.target.value }); };
+for (const id of MACHINES) $('m-' + id).onchange = (e) => post('machine', { id, on: e.target.checked });
+
+$('wind').oninput = (e) => { $('wind-val').textContent = `${e.target.value} m/s`; post('weather', { wind: +e.target.value }); };
+$('rain').onchange = (e) => post('weather', { rain: e.target.checked ? 2 : 0 });
+$('dust').onclick = () => post('weather', { pmEvent: 80, hours: 0.75 });
+
+$('scenario').onchange = (e) => post('scenario', { id: e.target.value });
+$('play').onclick = () => post('play', { on: !playing });
+for (const x of SPEEDS) $('spd-' + x).onclick = () => post('speed', { x });
+
+// ---- render ---------------------------------------------------------------
+function render(f) {
+  playing = !!f.playing;
+  $('clock').textContent = hhmm(f.t);
+  if (f.selected && [...sel.options].some((o) => o.value === f.selected)) sel.value = f.selected;
+
+  const d = f.unit.detector;
+  const st = $('state-chip');
+  st.textContent = d.state;
+  st.style.background = STATE_COLOR[d.state] ?? '#7a8290';
+  const q = $('quality-chip');
+  q.textContent = f.unit.quality;
+  q.style.background = f.unit.quality === 'TRUSTED' ? '#2f9e6b' : f.unit.quality === 'CAUTION' ? '#e0a63a' : '#d9483c';
+
+  const set = (id, v) => { $(id).textContent = v; };
+  set('t-out-pm', num(f.weather.pm25Out, 0));
+  set('t-in-pm', num(f.unit.pm25, 0));
+  set('t-delta', num(f.unit.pm25 != null && f.weather.pm25Out != null ? f.unit.pm25 - f.weather.pm25Out : null, 0));
+  set('t-t', `${num(f.unit.T)} / ${num(f.weather.Tout)}`);
+  set('t-rh', `${num(f.unit.rh, 0)} / ${num(f.weather.rhOut, 0)}`);
+  set('t-win', f.unit.open ? 'OPEN' : 'CLOSED');
+  $('t-win').style.color = f.unit.open ? '#d9483c' : '#2f9e6b';
+
+  // Band: shade since the most recent window-open event while it is still open.
+  const lastOpen = [...f.events].reverse().find((e) => e.state === 'OPEN');
+  const band = f.unit.open && lastOpen ? [lastOpen.t, f.t] : null;
+  const cv = $('chart');
+  // Size the backing store to the CSS box (and the device pixel ratio) so the chart
+  // is sharp and never wider than the dock.
+  const cssW = Math.max(200, Math.floor(cv.clientWidth || 380));
+  const cssH = Math.round(cssW * 0.52);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+    cv.width = Math.round(cssW * dpr);
+    cv.height = Math.round(cssH * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawChart(ctx, {
+    w: cssW, h: cssH,
+    series: f.series,
+    band,
+    now: f.t,
+    strip: f.events.filter((e) => e.state !== 'OPEN').map((e) => ({ t: e.t, state: e.state })),
+  });
+
+  const tl = $('timeline');
+  tl.replaceChildren(...f.events.map((e) => {
+    const li = document.createElement('li');
+    if (e.note) {
+      li.style.color = '#7db8ff';
+      li.textContent = `${hms(e.t)} · operator · ${e.note}`;
+    } else {
+      li.style.color = STATE_COLOR[e.state] ?? '#aab3c0';
+      li.textContent = `${hms(e.t)} · ${e.state}${e.unitId ? ' · ' + e.unitId : ''}`;
+    }
+    return li;
+  }));
+  tl.scrollTop = tl.scrollHeight;
+
+  set('trust-q', `Quality: ${f.unit.quality}`);
+  set('trust-flags', f.unit.flags.length ? f.unit.flags.map(word).join(' · ') : 'no flags');
+  set('trust-det',
+    `detector ${d.state} since ${hms(d.since)} · baseline in ${num(d.baseIn)} · out ${num(d.baseOut)} µg/m³`);
+
+  const a = f.actuators;
+  $('win-open').classList.toggle('on', !!a.window);
+  $('win-close').classList.toggle('on', !a.window);
+  for (const id of ['P1', 'P2']) {
+    $(id.toLowerCase() + '-open').classList.toggle('on', !!a.doors[id]);
+    $(id.toLowerCase() + '-close').classList.toggle('on', !a.doors[id]);
+  }
+  const fan = $('fan'), wind = $('wind');
+  if (document.activeElement !== fan) { fan.value = a.fan; $('fan-val').textContent = `${a.fan} %`; }
+  for (const id of MACHINES) $('m-' + id).checked = !!a.machines[id];
+  $('play').textContent = playing ? '⏸ pause' : '▶ play';
+  for (const x of SPEEDS) $('spd-' + x).classList.toggle('on', f.speed === x);
+  if ([...$('scenario').options].some((o) => o.value === f.scenario)) $('scenario').value = f.scenario;
+  renderAlert(f);
+}
+
+// ---- operator console ------------------------------------------------------
+// The point of this panel is that a person is in the loop: an alert explains itself,
+// offers the actions that would fix it, and then shows whether the plant obeyed.
+const ALERT_TEXT = {
+  OUTDOOR_HIGH: 'Outdoor dust is high; the room is still protected.',
+  INGRESS_RISK: 'Outdoor dust is high while W1 is open — ingress is likely.',
+  INGRESS_OPEN: 'Indoor dust is rising with W1 open: dust is coming in from outside.',
+  INGRESS_LEAK: 'Indoor dust is rising with every opening closed: infiltration through the envelope.',
+  INDOOR_SOURCE: 'Indoor dust is above the recent outdoor maximum: source inside the room.',
+  RECOVERY: 'The source has stopped and the room is decaying back to normal.',
+  DATA_FAULT: 'The sensor is not producing trustworthy data; decisions are unsafe until it recovers.',
+};
+const NEEDS_ACTION = new Set(['INGRESS_RISK', 'INGRESS_OPEN', 'INGRESS_LEAK', 'INDOOR_SOURCE', 'DATA_FAULT']);
+
+let pending = null;   // { label, expect, at }
+let ackedSince = -1;  // detector.since that the operator acknowledged
+let lastAlertKey = '';
+let resolved = null;  // { at, title, body, text } — what the operator just did
+
+function actionsFor(f) {
+  const closeW = { label: 'Close W1', run: () => post('window', { open: false }), expect: (fr) => fr.actuators.window === false };
+  const purge = { label: 'Start extractor', run: () => post('fan', { pct: 100 }), expect: (fr) => fr.actuators.fan >= 95 };
+  const stopAll = {
+    label: 'Stop machines',
+    run: () => MACHINES.forEach((id) => post('machine', { id, on: false })),
+    expect: (fr) => MACHINES.every((id) => !fr.actuators.machines[id]),
+  };
+  switch (f.unit.detector.state) {
+    case 'INGRESS_RISK': return [closeW, purge];
+    case 'INGRESS_OPEN': return [purge, closeW];
+    case 'INGRESS_LEAK': return [purge];
+    case 'INDOOR_SOURCE': return [stopAll, purge];
+    case 'DATA_FAULT': return [{ label: 'Acknowledge', run: () => {}, expect: () => true }];
+    default: return [];
+  }
+}
+
+/** Minutes for the room to fall to 40 % of its current excess, from the live air-exchange rate. */
+function purgeEta(f) {
+  const ach = Math.max(0.3, f.zone.ach ?? 0.3);
+  const tauMin = 60 / (ach + 0.3);
+  return Math.round(tauMin * Math.log(1 / 0.4));
+}
+
+function renderAlert(f) {
+  const box = $('alert');
+  const state = f.unit.detector.state;
+  const key = `${state}:${f.unit.detector.since}:${f.unit.id}`;
+  const needs = NEEDS_ACTION.has(state) && f.unit.detector.since !== ackedSince;
+  const showResolved = resolved && Date.now() - resolved.at < 9000;
+
+  if (!needs && !showResolved) {
+    box.hidden = true;
+    lastAlertKey = key;
+    return;
+  }
+
+  box.hidden = false;
+  if (!needs && showResolved) {
+    // The action worked and the state cleared: keep the card up long enough to read it.
+    $('a-sev').textContent = 'ACTION TAKEN';
+    $('a-sev').style.background = '#2f9e6b';
+    $('a-title').textContent = resolved.title;
+    $('a-body').textContent = resolved.body;
+    $('a-actions').replaceChildren();
+    const el = $('a-result');
+    el.hidden = false;
+    el.className = 'ok';
+    el.textContent = resolved.text;
+    return;
+  }
+  $('a-sev').textContent = state.replace(/_/g, ' ');
+  $('a-sev').style.background = STATE_COLOR[state] ?? '#7a8290';
+  $('a-title').textContent = `${f.unit.id} · ${ALERT_TEXT[state] ?? ''}`;
+
+  const pm = (v) => (v == null ? '—' : v.toFixed(1));
+  const eta = purgeEta(f);
+  $('a-body').innerHTML =
+    `<span class="a-line"><b>${pm(f.unit.pm25)}</b> indoor · <b>${pm(f.weather.pm25Out)}</b> outdoor µg/m³</span>`
+    + `<span class="a-line">baseline ${pm(f.unit.detector.baseIn)} / ${pm(f.unit.detector.baseOut)} · W1 ${f.actuators.window ? 'open' : 'closed'} · fan ${f.actuators.fan} % · ${(f.zone.ach ?? 0.3).toFixed(2)} ACH</span>`
+    + `<span class="a-line">at this rate a purge reaches 40 % in ≈ ${eta} min</span>`;
+
+  if (key !== lastAlertKey) {
+    lastAlertKey = key;
+    const acts = $('a-actions');
+    acts.replaceChildren(...actionsFor(f).map((a) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = a.label;
+      b.onclick = () => {
+        if (a.label === 'Acknowledge') { ackedSince = f.unit.detector.since; box.hidden = true; return; }
+        a.run();
+        pending = { label: a.label, expect: a.expect, at: Date.now() };
+        paintResult(f);
+      };
+      return b;
+    }));
+  }
+  paintResult(f);
+}
+
+function paintResult(f) {
+  const el = $('a-result');
+  if (!pending) { el.hidden = true; return; }
+  el.hidden = false;
+  if (Date.now() - pending.at > 30000) { el.hidden = true; pending = null; return; }
+  let ok = false;
+  try { ok = pending.expect(f); } catch { ok = false; }
+  if (ok) {
+    const extra = pending.label === 'Close W1'
+      ? `W1 closed · ventilation ${(f.zone.ach ?? 0.3).toFixed(2)} ACH · ingress path shut`
+      : pending.label === 'Start extractor'
+        ? `extractor at ${f.actuators.fan}% · ventilation ${(f.zone.ach ?? 0.3).toFixed(2)} ACH · purge ≈ ${purgeEta(f)} min`
+        : `${pending.label} applied`;
+    el.textContent = `✓ confirmed — ${extra}`;
+    el.className = 'ok';
+    resolved = { at: Date.now(), title: `${f.unit.id} · ${pending.label}`, body: ALERT_TEXT[f.unit.detector.state] ?? '', text: el.textContent };
+    pending = null;
+  } else if (Date.now() - pending.at > 5000) {
+    el.textContent = `… ${pending.label} sent, plant has not changed yet`;
+    el.className = 'wait';
+  } else {
+    el.textContent = `→ ${pending.label} sent…`;
+    el.className = 'wait';
+  }
+}
+
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin) return;
+  const f = e.data;
+  if (f && f.type === 'frame') render(f);
+});
+
+if (mock) runMock();
+else {
+  // The parent may still be parsing the 28 MB asset when we boot: keep announcing
+  // until a frame comes back (cheap, and it removes the load-order race).
+  let gotFrame = false;
+  window.addEventListener('message', (e) => {
+    if (e.origin === location.origin && e.data?.type === 'frame') gotFrame = true;
+  });
+  const hi = setInterval(() => {
+    if (gotFrame) return clearInterval(hi);
+    send(window.parent, cmd('hello'));
+  }, 1500);
+}
+
+// ---- standalone mock: a 2-minute series so the page demos and screenshots alone
+function runMock() {
+  const N = 120, t0 = 9 * 3600 + 15 * 60;
+  const series = { t: [], out: [], in: [] };
+  for (let i = 0; i < N; i++) {
+    const out = 14 + 78 * Math.exp(-((i - 70) ** 2) / 420);                 // outdoor dust episode
+    const ind = 8 + (i > 50 ? Math.min(46, (i - 50) * 1.2) : 0) * Math.exp(-Math.max(0, i - 95) / 28);
+    series.t.push(t0 + i);
+    series.out.push(+out.toFixed(1));
+    series.in.push(+ind.toFixed(1));
+  }
+  const frame = {
+    v: 1, type: 'frame', t: t0 + N - 1, hour: (t0 + N - 1) / 3600,
+    scenario: 'S3', speed: 10, playing: true, selected: 'Unit_P1',
+    weather: { Tout: 17.4, rhOut: 62, wOut: 0.0076, wind: 2.1, rain: 0, pm25Out: 88, pm10Out: 141, sunEl: 21.3 },
+    zoneId: 'ATELIER',
+    zone: { id: 'ATELIER', T: 21.8, rh: 51, pm25: 44, pm10: 97, condensing: false, ach: 2.3 },
+    unit: {
+      id: 'Unit_P1', pm25: 44, pm10: 97, T: 27.4, rh: 51, open: true, quality: 'CAUTION',
+      flags: ['rh-high', 'fan-clean'],
+      detector: { state: 'INGRESS_OPEN', since: t0 + 80, baseIn: 7.1, baseOut: 12.6 },
+    },
+    units: UNITS.map((id) => ({ id, zoneId: id === 'Node_OUT' ? 'EXT' : id.includes('_W') ? 'MAGASIN' : 'ATELIER', pm25: 44, T: 21.8, rh: 51, quality: 'TRUSTED', state: 'NORMAL' })),
+    actuators: { window: true, doors: { P1: false, P2: false }, fan: 35, machines: { P1: false, P2: true, P3: false, P4: false } },
+    events: [
+      { t: t0 + 10, unitId: 'Unit_P1', state: 'OUTDOOR_HIGH', cin: 8.2, cout: 60.1 },
+      { t: t0 + 50, unitId: 'W1', state: 'OPEN', cin: 9.0, cout: 88.4 },
+      { t: t0 + 80, unitId: 'Unit_P1', state: 'INGRESS_OPEN', cin: 31.5, cout: 88.4 },
+    ],
+    series,
+  };
+  render(frame);
+  let cur = N - 1;
+  setInterval(() => {
+    if (cur < N - 1) { cur++; frame.t = t0 + cur; frame.unit.pm25 = series.in[cur]; render(frame); }
+  }, 1000);
+}

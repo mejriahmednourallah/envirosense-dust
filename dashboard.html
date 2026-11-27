@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EnviroSense-Dust · dashboard</title>
+<link rel="stylesheet" href="/src/dashboard/dashboard.css">
+</head><body>
+<header id="hdr">
+  <strong>EnviroSense-Dust</strong>
+  <button id="collapse" aria-expanded="true" title="collapse panel">▾</button>
+  <select id="unit-sel" title="selected unit"></select>
+  <span id="clock" class="num">--:--</span>
+  <span id="state-chip" class="chip">—</span>
+  <span id="quality-chip" class="chip">—</span>
+</header>
+<div id="dash-grid">
+
+<section id="alert" hidden aria-live="polite">
+  <div class="a-head"><span id="a-sev">ALERT</span><span id="a-title">—</span></div>
+  <p id="a-body">—</p>
+  <div class="a-actions" id="a-actions"></div>
+  <p id="a-result" hidden></p>
+</section>
+
+<section id="tiles" aria-label="current conditions">
+  <div class="tile"><label>outdoor PM2.5</label><span class="num" id="t-out-pm">–</span><small>µg/m³</small></div>
+  <div class="tile"><label>indoor PM2.5</label><span class="num" id="t-in-pm">–</span><small>µg/m³</small></div>
+  <div class="tile"><label>delta in–out</label><span class="num" id="t-delta">–</span><small>µg/m³</small></div>
+  <div class="tile"><label>T in / out</label><span class="num" id="t-t">–</span><small>°C</small></div>
+  <div class="tile"><label>RH in / out</label><span class="num" id="t-rh">–</span><small>%</small></div>
+  <div class="tile"><label>window W1</label><span class="num" id="t-win">–</span></div>
+</section>
+
+<section id="chart-sec"><h2>indoor vs outdoor</h2>
+  <canvas id="chart" width="400" height="230"></canvas>
+</section>
+
+<section id="timeline-sec"><h2>events</h2>
+  <ul id="timeline"></ul>
+</section>
+
+<section id="trust"><h2>measurement trust</h2>
+  <p id="trust-q">–</p>
+  <p id="trust-flags">–</p>
+  <p id="trust-det" class="num">–</p>
+</section>
+
+<section id="controls"><h2>control deck</h2>
+  <div class="row"><span class="lbl">window W1</span>
+    <button id="win-open">open</button><button id="win-close">close</button></div>
+  <div class="row"><span class="lbl">door P1</span>
+    <button id="p1-open">open</button><button id="p1-close">close</button></div>
+  <div class="row"><span class="lbl">door P2</span>
+    <button id="p2-open">open</button><button id="p2-close">close</button></div>
+  <div class="row"><label class="lbl">extractor fan <span id="fan-val" class="num">0 %</span></label>
+    <input type="range" id="fan" min="0" max="100" step="5" value="0"></div>
+  <div class="row"><span class="lbl">machines</span>
+    <label><input type="checkbox" id="m-P1">P1</label>
+    <label><input type="checkbox" id="m-P2">P2</label>
+    <label><input type="checkbox" id="m-P3">P3</label>
+    <label><input type="checkbox" id="m-P4">P4</label></div>
+  <div class="row"><span class="lbl">weather</span>
+    <label class="lbl">wind <span id="wind-val" class="num">–</span></label>
+    <input type="range" id="wind" min="0" max="8" step="0.5" value="0">
+    <label><input type="checkbox" id="rain">rain</label>
+    <button id="dust">inject dust event</button></div>
+  <div class="row"><span class="lbl">scenario</span>
+    <select id="scenario">
+      <option>S1</option><option>S2</option><option>S3</option>
+      <option>S4</option><option>S5</option><option>S6</option>
+    </select>
+    <button id="play">⏸ pause</button>
+    <button id="spd-1">1×</button><button id="spd-10">10×</button><button id="spd-60">60×</button></div>
+</section>
+
+</div>
+<script type="module" src="/src/dashboard/dashboard.js"></script>
+</body></html>

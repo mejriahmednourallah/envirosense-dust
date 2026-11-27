@@ -26,10 +26,15 @@ export function drawChart(ctx, {
 }) {
   const padL = 28, padR = 6, padT = 14, padB = 26;
   const plotW = w - padL - padR, plotH = h - padT - padB;
-  const t = series.t, n = t.length;
+  const t = series?.t ?? [], n = t.length;
   const t0 = n > 1 ? t[0] : 0, t1 = n > 1 ? t[n - 1] : t0 + 120;
   const x = (tt) => padL + (Math.min(t1, Math.max(t0, tt)) - t0) / (t1 - t0) * plotW;
-  const y = (c) => padT + plotH * (1 - Math.min(PM_MAX, Math.max(0, c)) / PM_MAX);
+  // Scale above the reference grid when an episode goes past 100 µg/m³ instead of clipping it.
+  const values = [...(series?.out ?? []), ...(series?.in ?? [])].filter(Number.isFinite);
+  const dataMax = values.length ? Math.max(...values) : 0;
+  const pmMax = dataMax > 100 ? Math.ceil(dataMax / 20) * 20 : PM_MAX;
+  const grid = pmMax > PM_MAX ? [...GRID, ...Array.from({ length: (pmMax - PM_MAX) / 20 }, (_, i) => PM_MAX + 20 * (i + 1))] : GRID;
+  const y = (c) => padT + plotH * (1 - Math.min(pmMax, Math.max(0, c)) / pmMax);
 
   ctx.clearRect(0, 0, w, h);
 
@@ -39,7 +44,7 @@ export function drawChart(ctx, {
   ctx.lineWidth = 1;
   ctx.strokeStyle = '#232a36';
   ctx.fillStyle = '#8b95a5';
-  for (const g of GRID) {
+  for (const g of grid) {
     const gy = y(g);
     ctx.beginPath();
     ctx.moveTo(padL, gy);
@@ -61,7 +66,7 @@ export function drawChart(ctx, {
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
-      const px = x(t[i]), py = y(series[key]?.[i] ?? 0);
+      const px = x(t[i]), py = y(series?.[key]?.[i] ?? 0);
       i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
     }
     ctx.stroke();

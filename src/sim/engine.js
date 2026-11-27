@@ -171,7 +171,10 @@ export class Engine {
   stepPhysics(dt = DT) {
     const hour = this.hour;
     this.weather.step(dt, hour);
-    const net = buildNetwork({ zones: this.zones, openings: this.openings, fan: this.fan, weather: this.weather });
+    // buildNetwork needs geometry (V) *and* live temperature: merge the table with the state.
+    const geom = {};
+    for (const id of ZONE_IDS) geom[id] = { ...ZONES[id], T: this.zones[id].T, w: this.zones[id].w };
+    const net = buildNetwork({ zones: geom, openings: this.openings, fan: this.fan, weather: this.weather });
     this.ach = net.ach ?? this.ach;
 
     for (const id of ZONE_IDS) {

@@ -41,6 +41,34 @@ npm run build      # static dist/
 | Machines P1–P4 | +800 W and +60 µg/m³/h each | machine arms move |
 | Weather overrides | wind, rain, injected dust events | sun dims, sky darkens |
 
+## The operator loop
+
+The dashboard is written for a person on shift, not for a wall display:
+
+1. **Alert** — when the detector publishes a state that needs a decision (ingress risk/open/leak,
+   indoor source, data fault) the panel opens a card naming the unit, the reason in plain words,
+   the evidence (indoor, outdoor, both baselines, opening state, fan, live ACH) and the purge time
+   at the current air-exchange rate.
+2. **Choice** — the card offers only the actions that would actually address that state:
+   *Close W1*, *Start extractor*, *Stop machines*, or *Acknowledge* for a sensor fault.
+3. **Proof** — the action is posted to the 3D app, which applies it and echoes it back: the sash
+   moves, the fan spins, a toast reads `Operator · W1 closed`, and the card turns green with
+   `✓ confirmed — W1 closed · ventilation 0.30 ACH · ingress path shut`. Confirmation is read from
+   the plant state, not assumed; if nothing changes within 5 s the card says so.
+4. **Record** — every operator action is written into the event timeline in blue, next to the
+   detector's own events.
+
+## Demo script (about 60 seconds)
+
+1. Open the page; it starts on scenario **S3** at 09:00.
+2. Click **60×** in the control deck (or leave it: the header shows the speed).
+3. At ~09:20 the outdoor dust event starts: `OUTDOOR HIGH` on the warehouse units.
+4. At ~09:28 W1 opens by itself and the atelier starts ingesting dust — the floor discs turn red,
+   the air visibly hazes, and the alert card appears at the top of the panel.
+5. Press **Start extractor**: the fan blades spin up, the duct glows, ventilation jumps from ~1.5
+   to ~7 ACH, and the card confirms it.
+6. Watch the indoor line fall; the detector walks to `RECOVERY`, then `NORMAL`.
+
 ## Known limits
 
 Single well-mixed zone per room (no stratification, no CFD); the cutaway's missing south façade

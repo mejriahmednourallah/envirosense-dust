@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Engine } from '../src/sim/engine.js';
+import { rhFromW } from '../src/sim/psychro.js';
 
+const rhOf = (T, w) => rhFromW(T, w);
 const run = (e, minutes) => {
   for (let t = 0; t < (minutes * 60) / 5; t++) { e.tick(5); e.stepPhysics(5); }
 };
@@ -31,16 +33,24 @@ test('planned commands fire once at their time', () => {
   assert.equal(e.applied.length, 1);
 });
 
-test('opening the window cools the atelier and raises its RH', () => {
+test('opening the window pulls an overheated atelier down and raises its RH', () => {
   const e = new Engine({ seed: 5 });
-  run(e, 60);
-  const T0 = e.zones.ATELIER.T;
-  const rh0 = e.view('Unit_P1').zone.rh;
+  run(e, 30);
+  e.zones.ATELIER.T = 26; // precondition: a warm workshop, above the open-window equilibrium (~20 C)
+  const rhBefore = rhOf(e.zones.ATELIER.T, e.zones.ATELIER.w);
   e.apply({ type: 'window', open: true });
-  e.apply({ type: 'speed', x: 60 });
   run(e, 60);
-  assert.ok(e.zones.ATELIER.T < T0, `${T0} -> ${e.zones.ATELIER.T}`);
-  assert.ok(e.view('Unit_P1').zone.rh >= rh0);
+  assert.ok(e.zones.ATELIER.T < 24.5, `26 -> ${e.zones.ATELIER.T.toFixed(2)}`);
+  assert.ok(rhOf(e.zones.ATELIER.T, e.zones.ATELIER.w) > rhBefore, 'cooling at constant w must raise RH');
+});
+
+test('the closed workshop heats up by day and cools at night', () => {
+  const e = new Engine({ seed: 13, startHour: 5 });
+  run(e, 60 * 4);
+  const dawn = e.zones.ATELIER.T;
+  run(e, 60 * 8);
+  const afternoon = e.zones.ATELIER.T;
+  assert.ok(afternoon > dawn + 1.5, `05:00 ${dawn.toFixed(1)} -> 17:00 ${afternoon.toFixed(1)}`);
 });
 
 test('the extractor clears dust faster than the window alone', () => {

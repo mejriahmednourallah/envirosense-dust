@@ -6,6 +6,10 @@ const DETECT_STATES = new Set([
   'OUTDOOR_HIGH', 'INGRESS_RISK', 'INGRESS_OPEN', 'INGRESS_LEAK', 'INDOOR_SOURCE', 'RECOVERY', 'DATA_FAULT',
 ]);
 
+// event timestamps are absolute sim seconds; scenarios start at 09:00
+const T0 = 9 * 3600;
+const min = (t) => (t - T0) / 60;
+
 const run = (e, minutes) => {
   for (let i = 0; i < (minutes * 60) / 5; i++) { e.tick(5); e.stepPhysics(5); }
 };
@@ -28,7 +32,7 @@ check('S1 normal: zero false alarms in 2 h', () => {
   e.loadScenario('S1');
   run(e, 120);
   const a = alarms(e);
-  if (a.length) throw new Error(`${a.length} alarms, first ${a[0].state} at ${(a[0].t / 60).toFixed(1)} min`);
+  if (a.length) throw new Error(`${a.length} alarms, first ${a[0].state} at ${min(a[0].t).toFixed(1)} min`);
 });
 
 check('S2 outdoor event, window closed: outdoor alarm, no ingress', () => {
@@ -46,7 +50,7 @@ check('S3 event + window opened: ingress risk/open within 5 min of the opening',
   run(e, 120);
   const ev = first(e, 'INGRESS_OPEN') ?? first(e, 'INGRESS_RISK');
   if (!ev) throw new Error('no ingress label in S3');
-  const lag = ev.t / 60 - 28;
+  const lag = min(ev.t) - 28;
   if (lag > 5) throw new Error(`${ev.state} only at ${lag.toFixed(1)} min after the opening`);
 });
 
@@ -64,7 +68,7 @@ check('S5 sensor dropout: DATA_FAULT within 2 min of the fault', () => {
   run(e, 60);
   const ev = first(e, 'DATA_FAULT');
   if (!ev) throw new Error('no DATA_FAULT');
-  const lag = ev.t / 60 - 20;
+  const lag = min(ev.t) - 20;
   if (lag > 2) throw new Error(`fault only at ${lag.toFixed(1)} min`);
 });
 

@@ -17,7 +17,7 @@ export class Reed {
   constructor({ debounceMs = 50 } = {}) { this.debounceMs = debounceMs; this.state = false; this.candidate = false; this.since = null; }
   update(open, tMs) {
     open = !!open;
-    if (open === this.state) { this.candidate = open; this.since = null; return this.state; }
+    if (open === this.state) { this.candidate = open; return this.state; }
     if (this.since === null) { this.candidate = open; this.since = tMs; }
     else if (open !== this.candidate) { this.candidate = open; }
     if (tMs - this.since >= this.debounceMs) { this.state = open; this.since = null; }

@@ -5,8 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { entityOf } from './sim/zones.js';
 
 export const PRESETS = {
-  overview:{target:[0,1.2,0],pos:[16,10,15]}, magasin:{target:[-8,1.2,0],pos:[-2,7,9]},
-  atelier:{target:[1,1.2,0],pos:[8,7,10]}, bureau:{target:[9.5,1.2,0],pos:[14,6,8]},
+  overview:{target:[0,1.4,0],pos:[13.5,8.5,13]}, magasin:{target:[-8,1.2,0],pos:[-4.5,6,8]},
+  atelier:{target:[1,1.2,0],pos:[7,6.5,9]}, bureau:{target:[9.5,1.2,0],pos:[13.5,5.5,7]},
   window:{target:[2.4,1.6,-6.6],pos:[2.4,2.6,1.5]}, outdoor:{target:[.75,1.5,-8.7],pos:[3.5,2.8,-13]},
   dashboard:{target:[9,3.3,-5.4],pos:[9,3.4,2.5]},
 };

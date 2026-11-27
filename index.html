@@ -29,8 +29,15 @@
     <iframe id="dash" src="/dashboard.html" title="EnviroSense dashboard"></iframe>
   </aside>
 
+  <div id="toast" role="status" aria-live="polite"></div>
   <div id="loading">loading plant…</div>
 
+  <script>
+    // Surface runtime errors: a dead RAF loop otherwise looks like a blank canvas.
+    window.__errs = [];
+    addEventListener('error', (e) => window.__errs.push(`${e.message} @ ${e.filename}:${e.lineno}`));
+    addEventListener('unhandledrejection', (e) => window.__errs.push(`promise: ${e.reason}`));
+  </script>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
