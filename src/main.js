@@ -11,7 +11,7 @@ const canvas = document.querySelector('#view');
 const dash = document.querySelector('#dash');
 const el = (id) => document.getElementById(id);
 
-const PRESETS = ['overview', 'magasin', 'atelier', 'bureau', 'window', 'outdoor', 'dashboard'];
+const PRESETS = ['overview', 'magasin', 'atelier', 'bureau', 'window', 'outdoor', 'dashboard', 'supervisor'];
 
 const app = await loadScene(canvas);
 const engine = new Engine({ seed: 11, startHour: 9, scenario: 'S3' });
@@ -126,6 +126,10 @@ const setSupervisor = (on) => {
 el('dock-toggle').addEventListener('click', () => setSupervisor(!document.body.classList.contains('supervisor')));
 el('sup-exit').addEventListener('click', () => setSupervisor(false));
 el('sup-hide').addEventListener('click', () => { el('sup-bar').style.display = 'none'; });
+el('dock-hide').addEventListener('click', () => {
+  const closed = document.body.classList.toggle('dock-closed');
+  el('dock-hide').textContent = closed ? '◧ show panel' : '◨ hide panel';
+});
 el('play-toggle').addEventListener('click', () => {
   engine.apply({ type: 'play', on: !engine.playing });
   el('play-toggle').textContent = engine.playing ? 'Pause' : 'Play';

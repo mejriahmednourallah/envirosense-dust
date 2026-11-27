@@ -10,6 +10,8 @@ export const PRESETS = {
   // close enough to read the sash position and the reed LED, which is the point of this preset
   window:{target:[2.4,1.55,-6.9],pos:[2.4,1.75,-3.2]}, outdoor:{target:[.75,1.5,-8.7],pos:[2.6,2.2,-12.2]},
   dashboard:{target:[9,3.3,-5.4],pos:[9,3.4,2.5]},
+  // over the supervisor's shoulder: the desk laptop in front, the status wall behind it
+  supervisor:{target:[8.8,1.25,-3.2],pos:[9.7,1.95,1.6]},
 };
 export async function loadScene(canvas) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
