@@ -1,5 +1,9 @@
 # EnviroSense-Dust — digital twin
 
+[![Live](https://img.shields.io/badge/live-envirosense--dust--twin.vercel.app-3f8fd0)](https://envirosense-dust-twin.vercel.app/)
+[![Tests](https://img.shields.io/badge/tests-80%2F80-2f9e6b)](#verification)
+[![Scenarios](https://img.shields.io/badge/scenarios-10%2F10-2f9e6b)](#ten-scenarios-all-asserted)
+
 **A dust-monitored production atelier, rebuilt as an executable model: 3D plant, physics,
 eight-state detector, operator console, MQTT backend and a trained forecast — all inspectable.**
 
