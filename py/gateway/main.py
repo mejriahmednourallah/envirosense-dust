@@ -39,6 +39,9 @@ def med(values):
 def main():
     db = connect_db()
     ing = Ingest(db)
+    # The ingest thread owns `db`; a shared connection interleaves transactions and commit()
+    # then fails with "no transaction is active". The loop gets its own handle.
+    wdb = connect_db()
     pub = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     pub.connect('127.0.0.1', 1883, 60)
     pub.loop_start()
@@ -59,11 +62,11 @@ def main():
             time.sleep(CYCLE_S)
             step += 1
             t = step * 60
-            out = window(db, 'Node_OUT')
+            out = window(wdb, 'Node_OUT')
             co = med([r[0] for r in out])
             rh_out = out[-1][3] if out and out[-1][3] is not None else 50.0
             for node, det in detectors.items():
-                ind = window(db, node)
+                ind = window(wdb, node)
                 cin = med([r[0] for r in ind])
                 trusted = bool(ind) and ind[-1][6] != 'UNTRUSTED'
                 st = (ind[-1][5] or 0) if ind else 0
@@ -71,19 +74,19 @@ def main():
                 rh_in = ind[-1][3] if ind and ind[-1][3] is not None else 50.0
                 ev = det.update(t, cin, co, opened, trusted, st, rh_in, rh_out)
                 ev = {**ev, 'node': node, 't': t}
-                db.execute(
+                wdb.execute(
                     'insert into events(ts, node, class, payload) values(?,?,?,?)',
                     (datetime.now(timezone.utc).isoformat(), node, ev.get('class'), json.dumps(ev)),
                 )
                 pub.publish('aotn/bizerte/events', json.dumps(ev), qos=1)
                 if ev.get('class') in ALERT_CLASSES:
                     pub.publish('aotn/bizerte/alerts', json.dumps(ev), qos=1)
-            f = forecast(db)
+            f = forecast(wdb)
             if f:
-                db.execute('insert into forecast(ts, payload) values(?,?)',
+                wdb.execute('insert into forecast(ts, payload) values(?,?)',
                            (datetime.now(timezone.utc).isoformat(), json.dumps(f)))
                 pub.publish('aotn/bizerte/forecast', json.dumps(f), qos=1)
-            db.commit()
+            wdb.commit()
     finally:
         try:
             ing.client.loop_stop()
@@ -92,6 +95,7 @@ def main():
             pass
         pub.loop_stop()
         pub.disconnect()
+        wdb.close()
         db.close()
         print(f'gateway: stopped after {step} steps', flush=True)
 
