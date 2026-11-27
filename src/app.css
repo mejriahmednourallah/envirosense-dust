@@ -155,7 +155,13 @@ body.resizing { user-select: none; cursor: col-resize; }
   color: #cfd8e3;
   cursor: pointer;
 }
-#sup-bar span { flex: 1; opacity: .75; }
+#sup-bar span {
+  flex: 1;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: .1em;
+  color: #e0b45a;
+}
 
 body.supervisor #view,
 body.supervisor #hud,

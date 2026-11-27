@@ -139,7 +139,12 @@ function render(f) {
   set('t-t', `${num(f.unit.T)} / ${num(f.weather.Tout)}`);
   set('t-rh', `${num(f.unit.rh, 0)} / ${num(f.weather.rhOut, 0)}`);
   set('t-win', f.unit.open ? 'OPEN' : 'CLOSED');
-  $('t-win').style.color = f.unit.open ? '#d9483c' : '#2f9e6b';
+  // severity on the value itself: a supervisor scanning the tiles should not need the badge
+  const sev = (v) => (v == null ? '#dfe4ec' : v >= 55 ? '#e8604f' : v >= 25 ? '#e0b45a' : '#dfe4ec');
+  $('t-out-pm').style.color = sev(f.weather.pm25Out);
+  $('t-in-pm').style.color = sev(f.unit.pm25);
+  // an opening is a state, not a health verdict: red when open, neutral when closed
+  $('t-win').style.color = f.unit.open ? '#d9483c' : '#aab3c0';
 
   // Band: shade since the most recent window-open event while it is still open.
   const lastOpen = [...f.events].reverse().find((e) => e.state === 'OPEN');
@@ -172,6 +177,10 @@ function render(f) {
     max: m.max,
     gridLines: m.grid,
     digits: m.digits,
+    unit: m.key === 'temp' ? '°C' : m.key === 'rh' ? '% RH' : 'µg/m³',
+    // baselines are concentrations; they mean nothing on the temperature or humidity scale
+    baseIn: m.key ? null : f.unit.detector.baseIn,
+    baseOut: m.key ? null : f.unit.detector.baseOut,
   });
 
   const tl = $('timeline');
@@ -182,7 +191,7 @@ function render(f) {
       li.textContent = `${hms(e.t)} · ${e.unitId === 'AUTO' ? 'auto' : 'operator'} · ${e.note}`;
     } else {
       li.style.color = STATE_COLOR[e.state] ?? '#aab3c0';
-      li.textContent = `${hms(e.t)} · ${e.state}${e.unitId ? ' · ' + e.unitId : ''}`;
+      li.textContent = `${hms(e.t)} · ${String(e.state).replace(/_/g, ' ')}${e.unitId ? ' · ' + e.unitId : ''}`;
     }
     return li;
   }));
@@ -191,7 +200,7 @@ function render(f) {
   set('trust-q', `Quality: ${f.unit.quality}`);
   set('trust-flags', f.unit.flags.length ? f.unit.flags.map(word).join(' · ') : 'no flags');
   set('trust-det',
-    `detector ${d.state} since ${hms(d.since)} · baseline in ${num(d.baseIn)} · out ${num(d.baseOut)} µg/m³`);
+    `detector ${String(d.state).replace(/_/g, ' ')} since ${hms(d.since)} · baseline in ${num(d.baseIn)} · out ${num(d.baseOut)} µg/m³`);
 
   const a = f.actuators;
   $('win-open').classList.toggle('on', !!a.window);
@@ -202,6 +211,10 @@ function render(f) {
   }
   const fan = $('fan'), wind = $('wind');
   if (document.activeElement !== fan) { fan.value = a.fan; $('fan-val').textContent = `${a.fan} %`; }
+  if (document.activeElement !== wind && f.weather?.wind != null) {
+    wind.value = f.weather.wind;
+    $('wind-val').textContent = `${f.weather.wind.toFixed(1)} m/s`;
+  }
   for (const id of MACHINES) $('m-' + id).checked = !!a.machines[id];
   $('play').textContent = playing ? '⏸ pause' : '▶ play';
   for (const x of SPEEDS) $('spd-' + x).classList.toggle('on', f.speed === x);
@@ -214,7 +227,7 @@ function render(f) {
 // ---- evidence checklist and link chips (report v2 Fig. 5) ------------------
 const EV_LABELS = [
   'outdoor PM above its baseline',
-  'opening is open',
+  'an opening is open',
   'indoor rising against its baseline',
   'indoor within the model bound',
   'data quality trusted',
@@ -227,9 +240,14 @@ function renderEvidence(f) {
   $('ev-list').replaceChildren(...ev.map((on, i) => {
     const li = document.createElement('li');
     li.className = on ? 'on' : 'off';
-    li.textContent = `${on ? '✓' : '·'} ${EV_LABELS[i]}`;
+    li.textContent = `${on ? '✓' : '○'} ${EV_LABELS[i]}`;
     return li;
   }));
+  // the numbers behind the ordinal checklist, so it can be verified rather than trusted
+  const d = f.unit.detector;
+  const pm = (v) => (v == null ? '—' : Math.round(v));
+  $('ev-margins').textContent =
+    `out ${pm(f.weather.pm25Out)} vs base ${pm(d.baseOut)} · in ${pm(f.unit.pm25)} vs bound ${pm(d.cUp)}`;
 }
 
 function renderChips(f) {

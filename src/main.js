@@ -321,7 +321,8 @@ function step(now) {
   if (hudAcc >= 0.25) {
     hudAcc = 0;
     el('clock').textContent = hhmm(engine.t);
-    el('speed').textContent = `${engine.speed}×`;
+    // say what the multiplier belongs to: the header must never look like a live plant clock
+    el('speed').textContent = `simulation · ${engine.speed}×`;
     const state = engine.detectors[selected]?.state ?? engine.view(selected).unit.detector.state;
     const chip = el('state-chip');
     chip.textContent = state.replace(/_/g, ' ');

@@ -27,8 +27,11 @@ export function drawChart(ctx, {
   max = null,             // fixed scale ceiling; null keeps the PM auto-scale
   gridLines = null,       // explicit gridlines for another unit (°C, %)
   digits = 0,             // label decimals
+  unit = 'µg/m³',         // axis unit, drawn at the top of the scale
+  baseIn = null,          // indoor baseline, drawn as a dotted rule
+  baseOut = null,         // outdoor baseline, likewise
 }) {
-  const padL = 28, padR = 6, padT = 14, padB = 26;
+  const padL = 34, padR = 8, padT = 22, padB = 40;
   const plotW = w - padL - padR, plotH = h - padT - padB;
   const t = series?.t ?? [], n = t.length;
   const t0 = n > 1 ? t[0] : 0, t1 = n > 1 ? t[n - 1] : t0 + 120;
@@ -41,6 +44,13 @@ export function drawChart(ctx, {
   const y = (c) => padT + plotH * (1 - Math.min(pmMax, Math.max(0, c)) / pmMax);
 
   ctx.clearRect(0, 0, w, h);
+
+  // axis unit, so the scale is never a bare set of numbers
+  ctx.font = '600 9.5px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#7d8b9e';
+  ctx.fillText(unit, 2, 4);
 
   ctx.font = '10px monospace';
   ctx.textAlign = 'right';
@@ -66,6 +76,21 @@ export function drawChart(ctx, {
   }
 
   // model bound first, so the measured lines sit on top of it
+  // baselines first: they are the references the classification actually uses
+  for (const [v, colour] of [[baseOut, '#e0a63a'], [baseIn, '#5aa9e6']]) {
+    if (v == null || !Number.isFinite(v) || v <= 0) continue;
+    ctx.strokeStyle = colour;
+    ctx.globalAlpha = 0.62;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([1, 3]);
+    ctx.beginPath();
+    ctx.moveTo(padL, y(v));
+    ctx.lineTo(w - padR, y(v));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+  }
+
   if (Array.isArray(bound) && bound.length && n > 1) {
     ctx.strokeStyle = '#7a8290';
     ctx.lineWidth = 1;
@@ -84,14 +109,30 @@ export function drawChart(ctx, {
   }
 
   for (const [key, color] of SERIES) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
+    // indoor is the one people act on: brighter, thicker, and dashed so it never relies on hue alone
+    ctx.strokeStyle = key === 'in' ? '#5aa9e6' : color;
+    ctx.lineWidth = key === 'in' ? 2 : 1.6;
+    ctx.setLineDash(key === 'in' ? [6, 3] : []);
+    if (key === 'in') {
+      // a light fill anchors the indoor trace to the floor of the plot
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const px = x(t[i]), py = y(series?.in?.[i] ?? 0);
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.lineTo(x(t[n - 1]), padT + plotH);
+      ctx.lineTo(x(t[0]), padT + plotH);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(90, 169, 230, 0.14)';
+      ctx.fill();
+    }
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const px = x(t[i]), py = y(series?.[key]?.[i] ?? 0);
       i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
     }
     ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   ctx.textAlign = 'left';
@@ -101,6 +142,31 @@ export function drawChart(ctx, {
   ctx.fillText('— outdoor', padL + 34, 2);
   ctx.fillStyle = '#3f8fd0';
   ctx.fillText('— indoor', padL + 104, 2);
+  ctx.fillStyle = '#7d8b9e';
+  ctx.fillText('··· baselines', padL + 168, 2);
+  ctx.fillText('▬ detector state', padL + 262, 2);
+
+  // the plot floor is the zero line, so label it rather than leaving the scale hanging
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('0', padL - 4, padT + plotH);
+
+  // time axis: four ticks, sim clock
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = '9.5px monospace';
+  ctx.fillStyle = '#7d8b9e';
+  const hhmm = (s) => {
+    const m = Math.floor((((s % 86400) + 86400) % 86400) / 60);
+    return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  };
+  for (let i = 0; i <= 3; i++) {
+    const tt = t0 + ((t1 - t0) * i) / 3;
+    // keep the end labels inside the plot instead of clipping them at the edge
+    ctx.textAlign = i === 0 ? 'left' : i === 3 ? 'right' : 'center';
+    ctx.fillText(hhmm(tt), x(tt), padT + plotH + 20);
+  }
+  ctx.textAlign = 'left';
 
   if (now != null && n > 1) {
     ctx.strokeStyle = '#e6e9ef';
