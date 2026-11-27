@@ -100,19 +100,23 @@ def cover_html(c):
             f'<div class="sub">{c["subtitle"]}</div><dl>{meta}</dl></section>')
 
 
-def main():
+def main(docs=('TECHNICAL_REPORT.md', 'DEMO_SCRIPT.md'), out_name='_print.html'):
     parts, toc_all = [], ''
-    for name in ('TECHNICAL_REPORT.md', 'DEMO_SCRIPT.md'):
+    for name in docs:
         body, toc = build(DOCS / name)
         parts.append(cover_html(COVER[name]) + '<section class="toc"><h2>Contents</h2><ol>' + toc + '</ol></section>' + body)
         toc_all += toc
     html = (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<title>EnviroSense-Dust — report</title><style>{CSS}</style></head><body>'
             + ''.join(parts) + '</body></html>')
-    out = DOCS / '_print.html'
+    out = DOCS / out_name
     out.write_text(html)
     print(out, len(html), 'chars')
 
 
 if __name__ == '__main__':
-    main()
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == 'script':
+        main(('DEMO_SCRIPT.md',), '_script.html')
+    else:
+        main()
