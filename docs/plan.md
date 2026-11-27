@@ -1699,3 +1699,38 @@ size-resolved particle bins, no CO₂ tracer (report §V lists it as optional �
 already there if it is ever wanted), no deposition module, no exploded-view or exhibition-hall
 navigation, no multi-user session, no mobile-optimised 3D controls beyond the bottom-sheet
 dashboard, no authentication, no persistence beyond a page reload.
+
+*(Superseded for MQTT, SQLite and the trained model, which the user later asked for: see
+README "Backend: MQTT pipeline and the trained model" and `py/train/model_card.md`.)*
+
+---
+
+## 10. Supervisor view — zoomed dashboard iframe (added 2026-11-27)
+
+**Goal.** A supervisor works from the dashboard alone: it fills the window, its buttons act on the
+plant, and the 3D sheet can be put away.
+
+**Done**
+
+- `body.supervisor` in `src/app.css` hides `#view`, `#hud`, `#legend`; `#dock` goes to
+  `left:0; width:100vw`; `#sup-bar` carries *◧ show 3D* and a dismiss.
+- The header **Dashboard** button toggles it (`setSupervisor` in `src/main.js`).
+- While the sheet is hidden the renderer call is skipped. Measured cause: at 1440 px the 1,019 draw
+  calls pegged the main thread and froze the page within a minute.
+- `src/dashboard/dashboard.css`: `#dash-grid` becomes `repeat(auto-fill, minmax(300px,1fr))` above
+  900 px (4 columns at 1440), the chart spans two.
+- The control deck is pinned outside the scroll area, so fan/machines/weather never scroll away.
+
+**Verified** — dock 420 → 1440 px; 4 columns; all 8 deck rows inside the viewport; a click inside the
+iframe still moves the plant (sash 0 → −0.82 m, doors 1.15 → 3.45 m, fan blades 0 → 40 rad,
+CNC1 arm −0.18 → +0.18 rad, carriage ±0.30 m).
+
+**Moving-parts audit (same pass).** Sash, doors, fan and machines all animate. One real defect
+fixed: P1/P3 share `CNC1_arm` and P2/P4 share the lathe carriage, so a *stopped* twin overwrote the
+running one every frame — a single running machine looked frozen. Actuators now write only while
+running and restore on the way down.
+
+**Still open.** The chart is thin at wide sizes; give it a taller box when it spans two columns.
+The 28 MB OBJ at 1,019 draw calls is the remaining performance cost — a GLB conversion with merged
+materials is the candidate, measured before/after, and it must keep object names (picking and the
+actuators depend on them).

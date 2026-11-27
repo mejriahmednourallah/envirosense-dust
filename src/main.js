@@ -119,10 +119,13 @@ if (el('legend')) {
     .map(([k, v]) => `<span class="lg"><i style="background:${v}"></i>${k.replace(/_/g, ' ')}</span>`)
     .join('');
 }
-el('dock-toggle').addEventListener('click', () => {
-  const closed = document.body.classList.toggle('dock-closed');
-  el('dock-toggle').setAttribute('aria-expanded', String(!closed));
-});
+const setSupervisor = (on) => {
+  document.body.classList.toggle('supervisor', on);
+  el('dock-toggle').setAttribute('aria-expanded', String(!on));
+};
+el('dock-toggle').addEventListener('click', () => setSupervisor(!document.body.classList.contains('supervisor')));
+el('sup-exit').addEventListener('click', () => setSupervisor(false));
+el('sup-hide').addEventListener('click', () => { el('sup-bar').style.display = 'none'; });
 el('play-toggle').addEventListener('click', () => {
   engine.apply({ type: 'play', on: !engine.playing });
   el('play-toggle').textContent = engine.playing ? 'Pause' : 'Play';
@@ -268,7 +271,8 @@ function step(now) {
 
   syncActuators(real);
   app.tick?.(real);
-  app.renderer.render(app.scene, app.camera);
+  // nothing on screen to draw while the 3D sheet is hidden; keeps the zoomed dashboard smooth
+  if (!document.body.classList.contains('supervisor')) app.renderer.render(app.scene, app.camera);
 
   publishAcc += real;
   if (publishAcc >= 1) { publishAcc = 0; publish(); }

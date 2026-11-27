@@ -176,11 +176,16 @@ export function makeActuators({ scene, root, sun: sceneSun, hemi: sceneHemi }) {
     const baseRot = arm ? arm.rotation.y : 0;
     const baseZ = carriage ? carriage.position.z : 0;
     let on = false;
+    // P1/P3 share CNC1_arm and P2/P4 share the lathe carriage, so a stopped twin must not
+    // overwrite the moving one: only write while on, and restore once on the way down.
+    let wrote = false;
     machines[id] = {
       set(v) { on = !!v; },
       update(t) {
-        if (arm) arm.rotation.y = baseRot + (on ? 0.18 * Math.sin(t * 2.2) : 0);
-        if (carriage) carriage.position.z = baseZ + (on ? 0.3 * Math.sin(t * 1.4) : 0);
+        if (!on && !wrote) return;
+        if (arm) arm.rotation.y = on ? baseRot + 0.18 * Math.sin(t * 2.2) : baseRot;
+        if (carriage) carriage.position.z = on ? baseZ + 0.3 * Math.sin(t * 1.4) : baseZ;
+        wrote = on;
       },
       get on() { return on; },
     };
@@ -206,14 +211,17 @@ export function makeActuators({ scene, root, sun: sceneSun, hemi: sceneHemi }) {
 
   // ---- per-frame ----------------------------------------------------------
   let oledClock = 0;
+  // Motion keeps its own clock: callers pass dt, and an absolute time they may not have.
+  let motionT = 0;
 
   function update(dt, now = 0) {
+    motionT += dt;
     win.update(dt);
     for (const d of Object.values(doors)) d.update(dt);
-    fan.update(dt, now);
-    for (const m of Object.values(machines)) m.update(now);
+    fan.update(dt, motionT);
+    for (const m of Object.values(machines)) m.update(motionT);
 
-    const blink = 0.5 + 0.5 * Math.sin(now * 6);
+    const blink = 0.5 + 0.5 * Math.sin(motionT * 6);
     for (const u of units.values()) {
       const alert = ALERT.has(u.state);
       const color = STATE_COLOR[u.state] ?? STATE_COLOR.NORMAL;
@@ -242,7 +250,7 @@ export function makeActuators({ scene, root, sun: sceneSun, hemi: sceneHemi }) {
     if (oledClock > 0.5) oledClock = 0;
 
     for (const p of pulses) {
-      const phase = (now % 4) / 4;
+      const phase = (motionT % 4) / 4;
       p.scale.setScalar(0.25 + 1.15 * phase);
       if (p.material) p.material.opacity = 1 - phase;
     }

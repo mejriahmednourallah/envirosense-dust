@@ -45,6 +45,29 @@ select {
 
 #dash-grid { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 
+/* the control deck is pinned: a supervisor must never scroll to reach the fan */
+#controls {
+  flex: 0 0 auto;
+  max-height: 44%;
+  overflow-y: auto;
+  border-top: 1px solid #2c3644;
+  background: #0f141c;
+}
+#controls .row { margin: 3px 0; }
+#controls h2 { position: sticky; top: 0; background: #0f141c; }
+
+/* supervisor view: one narrow column becomes a multi-column site */
+@media (min-width: 900px) {
+  #dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 12px 14px;
+    align-content: start;
+  }
+  #chart-sec { grid-column: span 2; }
+  #alert { grid-column: 1 / -1; }
+}
+
 /* ---- link / gateway / forecast strip ------------------------------------ */
 .strip {
   display: flex;

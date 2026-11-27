@@ -115,6 +115,46 @@ body.dock-closed #dock { transform: translateX(100%); }
 body.dock-closed #hud { right: 16px; }
 body.dock-closed #legend { max-width: calc(100% - 32px); }
 
+/* ---- supervisor view: the dashboard takes the window, the 3D sheet is hidden ---- */
+#dock { display: flex; flex-direction: column; }
+#dash { flex: 1; min-height: 0; width: 100%; border: 0; }
+#sup-bar {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  font-size: 11px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted, #8a99ab);
+  background: #0b1017;
+  border-bottom: 1px solid var(--line, #232a36);
+  flex: none;
+}
+#sup-bar button {
+  font: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #33404f;
+  background: #141b24;
+  color: #cfd8e3;
+  cursor: pointer;
+}
+#sup-bar span { flex: 1; opacity: .75; }
+
+body.supervisor #view,
+body.supervisor #hud,
+body.supervisor #legend { display: none; }
+body.supervisor #sup-bar { display: flex; }
+body.supervisor #dock {
+  left: 0;
+  width: 100vw;
+  border-left: 0;
+  transform: none;
+}
+
 #loading {
   position: fixed;
   inset: 0;
