@@ -134,6 +134,29 @@ el('dock-hide').addEventListener('click', () => {
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.body.classList.contains('supervisor')) setSupervisor(false);
 });
+
+// Panel width: drag the left edge, double-click resets, and the choice is remembered.
+{
+  const grip = el('dock-grip');
+  const setW = (w) => document.body.style.setProperty('--dock-w', `${Math.round(w)}px`);
+  const saved = Number(localStorage.getItem('dockW'));
+  if (saved >= 420 && saved <= 1200) setW(saved);
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing');
+    const move = (ev) => setW(Math.min(innerWidth * 0.92, Math.max(420, innerWidth - ev.clientX)));
+    const up = () => {
+      document.body.classList.remove('resizing');
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      localStorage.setItem('dockW', String(Math.round(el('dock').getBoundingClientRect().width)));
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+  });
+  grip.addEventListener('dblclick', () => { setW(560); localStorage.setItem('dockW', '560'); });
+}
 el('play-toggle').addEventListener('click', () => {
   engine.apply({ type: 'play', on: !engine.playing });
   el('play-toggle').textContent = engine.playing ? 'Pause' : 'Play';

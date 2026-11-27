@@ -329,12 +329,21 @@ export class Engine {
   autoControl() {
     if (!this.auto) return;
     const c = this.zoneView('ATELIER').comfort;
-    const ingress = ['Unit_W1', 'Unit_W2', 'Unit_W3', 'Unit_W4']
-      .some((id) => ['INGRESS_OPEN', 'INGRESS_RISK'].includes(this.detectors[id].state));
+    // Any dust-from-outside state is the same problem: shut what lets it in, then dilute.
+    // Splitting on the exact label let a window stay open while its units read LEAK.
+    const dusty = ['Unit_W1', 'Unit_W2', 'Unit_W3', 'Unit_W4']
+      .some((id) => ['INGRESS_OPEN', 'INGRESS_RISK', 'INGRESS_LEAK'].includes(this.detectors[id].state));
+    const source = ['Unit_P1', 'Unit_P2', 'Unit_P3', 'Unit_P4']
+      .some((id) => this.detectors[id].state === 'INDOOR_SOURCE');
     const acts = [];
-    if (ingress) {
+    if (dusty) {
       if (this.openings.W1.open) acts.push({ type: 'window', open: false, why: 'close W1 — dust coming in' });
       if (this.fan.pct < 100) acts.push({ type: 'fan', pct: 100, why: 'extractor 100 % — purging ingress' });
+    } else if (source) {
+      for (const id of ['P1', 'P2', 'P3', 'P4']) {
+        if (this.machines[id].on) acts.push({ type: 'machine', id, on: false, why: `machine ${id} off — indoor source` });
+      }
+      if (this.fan.pct < 100) acts.push({ type: 'fan', pct: 100, why: 'extractor 100 % — clearing the source' });
     } else if (c.flags.includes('hot')) {
       if (c.advice === 'open' && !this.openings.W1.open) acts.push({ type: 'window', open: true, why: `open W1 — ${c.tOut} °C outside, cooling` });
       if (this.fan.pct < 60) acts.push({ type: 'fan', pct: 60, why: 'extractor 60 % — heat removal' });
@@ -347,7 +356,8 @@ export class Engine {
     }
     for (const a of acts) {
       this.apply(a);
-      this.eventLog.push({ t: this.t, unitId: 'AUTO', state: 'ACTION', cin: this.zones.ATELIER.pm25, cout: this.weather.pm25, note: `auto · ${a.why}` });
+      // the panel prefixes the actor, so the note carries only the reason
+      this.eventLog.push({ t: this.t, unitId: 'AUTO', state: 'ACTION', cin: this.zones.ATELIER.pm25, cout: this.weather.pm25, note: a.why });
     }
   }
 

@@ -179,7 +179,7 @@ function render(f) {
     const li = document.createElement('li');
     if (e.note) {
       li.style.color = '#7db8ff';
-      li.textContent = `${hms(e.t)} · operator · ${e.note}`;
+      li.textContent = `${hms(e.t)} · ${e.unitId === 'AUTO' ? 'auto' : 'operator'} · ${e.note}`;
     } else {
       li.style.color = STATE_COLOR[e.state] ?? '#aab3c0';
       li.textContent = `${hms(e.t)} · ${e.state}${e.unitId ? ' · ' + e.unitId : ''}`;

@@ -118,6 +118,19 @@ body.dock-closed #legend { max-width: calc(100% - 32px); }
 /* ---- supervisor view: the dashboard takes the window, the 3D sheet is hidden ---- */
 #dock { display: flex; flex-direction: column; }
 #dash { flex: 1; min-height: 0; width: 100%; border: 0; }
+
+/* drag the left edge to widen the panel; the width survives a reload */
+#dock-grip {
+  position: absolute;
+  left: -4px;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  cursor: col-resize;
+  z-index: 3;
+}
+#dock-grip:hover, body.resizing #dock-grip { background: linear-gradient(90deg, #3f8fd000, #3f8fd0aa); }
+body.resizing { user-select: none; cursor: col-resize; }
 #sup-bar {
   display: none;
   align-items: center;
