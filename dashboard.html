@@ -83,16 +83,25 @@
     <button id="dust">inject dust event</button></div>
   <div class="row"><span class="lbl">scenario</span>
     <select id="scenario">
-      <option>S1</option><option>S2</option><option>S3</option>
-      <option>S4</option><option>S5</option><option>S6</option>
-      <option>S7</option><option>S8</option><option>S9</option>
-      <option>S10</option>
+      <option value="S1">1 · calm day, all shut</option>
+      <option value="S2">2 · storm outside, shut</option>
+      <option value="S3">3 · storm outside, W1 opens</option>
+      <option value="S4">4 · machine starts indoors</option>
+      <option value="S5">5 · sensor drops out</option>
+      <option value="S6">6 · window open, clean air</option>
+      <option value="S7">7 · source on, dust still outside</option>
+      <option value="S8">8 · three openings, long storm</option>
+      <option value="S9">9 · humid air, 94 % RH</option>
+      <option value="S10">10 · heat swings, sensor drift</option>
     </select>
     <button id="play">⏸ pause</button>
     <button id="spd-1">1×</button><button id="spd-10">10×</button><button id="spd-60">60×</button></div>
   <div class="row"><span class="lbl">model</span>
     <button id="model-toggle">environment: physics</button>
     <span class="note">use the trained forecast to drive outdoor PM</span></div>
+  <div class="row"><span class="lbl">control</span>
+    <button id="auto-toggle">auto: off</button>
+    <span class="note">close W1 on ingress, open it to cool, run the extractor to dry</span></div>
 </section>
 
 <script type="module" src="/src/dashboard/dashboard.js"></script>

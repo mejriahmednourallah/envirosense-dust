@@ -37,6 +37,7 @@ const METRICS = {
 };
 let metric = 'pm';
 let lastFrame = null;
+let autoOn = false;
 window.__sent = [];
 let playing = false;
 
@@ -93,6 +94,13 @@ for (const b of document.querySelectorAll('#metric-tabs button')) {
 }
 for (const id of MACHINES) $('m-' + id).onchange = (e) => post('machine', { id, on: e.target.checked });
 
+$('auto-toggle').onclick = () => {
+  autoOn = !autoOn;
+  $('auto-toggle').textContent = `auto: ${autoOn ? 'on' : 'off'}`;
+  $('auto-toggle').classList.toggle('on', autoOn);
+  post('auto', { on: autoOn });
+};
+
 $('wind').oninput = (e) => { $('wind-val').textContent = `${e.target.value} m/s`; post('weather', { wind: +e.target.value }); };
 $('rain').onchange = (e) => post('weather', { rain: e.target.checked ? 2 : 0 });
 $('dust').onclick = () => post('weather', { pmEvent: 80, hours: 0.75 });
@@ -106,6 +114,11 @@ $('model-toggle').onclick = () => { modelOn = !modelOn; post('model', { on: mode
 // ---- render ---------------------------------------------------------------
 function render(f) {
   lastFrame = f;
+  if (!!f.auto !== autoOn) {
+    autoOn = !!f.auto;
+    $('auto-toggle').textContent = `auto: ${autoOn ? 'on' : 'off'}`;
+    $('auto-toggle').classList.toggle('on', autoOn);
+  }
   playing = !!f.playing;
   $('clock').textContent = hhmm(f.t);
   syncUnits(f.units, f.selected);
@@ -282,6 +295,28 @@ function actionsFor(f) {
   }
 }
 
+// Comfort has its own call-to-action set: the same actuators, chosen by what the room needs.
+function comfortActions(c) {
+  const openW = { label: 'Open W1', run: () => post('window', { open: true }), expect: (fr) => fr.actuators.window === true };
+  const closeW = { label: 'Close W1', run: () => post('window', { open: false }), expect: (fr) => fr.actuators.window === false };
+  const fan100 = { label: 'Start extractor', run: () => post('fan', { pct: 100 }), expect: (fr) => fr.actuators.fan >= 95 };
+  const fan60 = { label: 'Extractor 60 %', run: () => post('fan', { pct: 60 }), expect: (fr) => fr.actuators.fan >= 55 };
+  const fanOff = { label: 'Stop extractor', run: () => post('fan', { pct: 0 }), expect: (fr) => fr.actuators.fan === 0 };
+  const auto = {
+    label: 'Handle it automatically',
+    run: () => { autoOn = true; $('auto-toggle').textContent = 'auto: on'; $('auto-toggle').classList.add('on'); post('auto', { on: true }); },
+    expect: (fr) => fr.auto === true,
+  };
+  switch (c.advice) {
+    case 'open': return [openW, fan60, auto];
+    case 'ventilate': return [openW, fan100, auto];
+    case 'dry': return [closeW, fan100, auto];
+    case 'close': return [closeW, fanOff, auto];
+    case 'fan': return [fan100, auto];
+    default: return [auto];
+  }
+}
+
 /** Minutes for the room to fall to 40 % of its current excess, from the live air-exchange rate. */
 function purgeEta(f) {
   const ach = Math.max(0.3, f.zone.ach ?? 0.3);
@@ -295,10 +330,41 @@ function renderAlert(f) {
   const key = `${state}:${f.unit.detector.since}:${f.unit.id}`;
   const needs = NEEDS_ACTION.has(state) && f.unit.detector.since !== ackedSince;
   const showResolved = resolved && Date.now() - resolved.at < 9000;
+  const comfort = f.zone?.comfort;
+  const comfortNeeds = !needs && !showResolved && comfort && !comfort.ok;
 
   if (!needs && !showResolved) {
-    box.hidden = true;
-    lastAlertKey = key;
+    if (!comfortNeeds) {
+      box.hidden = true;
+      lastAlertKey = key;
+      return;
+    }
+    // No dust alarm, but the room is out of band: temperature and humidity get their own card.
+    box.hidden = false;
+    const cKey = `comfort:${comfort.flags.join()}:${Math.round(f.t / 60)}`;
+    $('a-sev').textContent = comfort.flags.join(' + ').toUpperCase();
+    $('a-sev').style.background = comfort.flags.includes('hot') ? '#e0a63a'
+      : comfort.flags.includes('humid') ? '#3f8fd0' : '#8a5cd6';
+    $('a-title').textContent = `${f.zone.id} · ${comfort.flags.includes('hot') ? 'too warm' : comfort.flags.includes('humid') ? 'too humid' : comfort.flags.includes('cold') ? 'too cold' : 'too dry'}`;
+    $('a-body').innerHTML =
+      `<span class="a-line"><b>${f.zone.T}</b> °C · <b>${f.zone.rh}</b> % RH indoor — band ${comfort.tBand[0]}–${comfort.tBand[1]} °C, ${comfort.rhBand[0]}–${comfort.rhBand[1]} %</span>`
+      + `<span class="a-line">outside ${comfort.tOut} °C · ${comfort.rhOut} % RH · dew point ${comfort.dew} °C · ${f.zone.ach} ACH</span>`
+      + `<span class="a-line">${comfort.advice === 'open' ? 'outside air is cooler — venting will cool the room'
+        : comfort.advice === 'ventilate' ? 'outside air is drier — venting will dry the room'
+          : comfort.advice === 'dry' ? 'outside air is damper — keep openings shut and run the extractor'
+            : comfort.advice === 'close' ? 'close the openings and stop the extractor to hold the heat'
+              : 'run the extractor to move the air'}</span>`;
+    if (cKey !== lastAlertKey) {
+      lastAlertKey = cKey;
+      $('a-actions').replaceChildren(...comfortActions(comfort).map((a) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = a.label;
+        b.onclick = () => { a.run(); pending = { label: a.label, expect: a.expect, at: Date.now() }; paintResult(f); };
+        return b;
+      }));
+    }
+    $('a-result').hidden = true;
     return;
   }
 

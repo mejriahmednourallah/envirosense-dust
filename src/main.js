@@ -130,6 +130,10 @@ el('dock-hide').addEventListener('click', () => {
   const closed = document.body.classList.toggle('dock-closed');
   el('dock-hide').textContent = closed ? '◧ show panel' : '◨ hide panel';
 });
+// Esc always gets you out of the zoomed view — no way to get stuck in the dashboard
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('supervisor')) setSupervisor(false);
+});
 el('play-toggle').addEventListener('click', () => {
   engine.apply({ type: 'play', on: !engine.playing });
   el('play-toggle').textContent = engine.playing ? 'Pause' : 'Play';
@@ -195,6 +199,15 @@ function publish() {
       model: forecast.model ?? null,
     }
     : null;
+  // the desk laptop in the scene mirrors the panel, so a supervisor standing there reads the same
+  actuators?.laptop?.set({
+    state: f.unit.detector.state,
+    pmIn: f.zone.pm25,
+    pmOut: f.weather.pm25Out,
+    t: f.zone.T,
+    rh: f.zone.rh,
+    auto: !!f.auto,
+  });
   f.modelMode = modelMode;
   send(dash.contentWindow, f, location.origin);
 }

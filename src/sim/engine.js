@@ -5,7 +5,7 @@ import { Weather } from './weather.js';
 import { buildNetwork } from './airflow.js';
 import { stepThermal, solarGainW } from './thermal.js';
 import { stepDust } from './dust.js';
-import { rhFromW } from './psychro.js';
+import { rhFromW, dewPoint } from './psychro.js';
 import { sps30, sht31, quality } from './sensors.js';
 import { Detector, minuteMedian } from './detector.js';
 import { SCENARIOS } from './scenarios.js';
@@ -44,6 +44,7 @@ export class Engine {
     this.fanCleanUntil = 0;
     this.units = {};
     this.detectors = {};
+    this.auto = false;   // automatic control: comfort and ingress handled without an operator
     for (const id of UNIT_IDS) {
       this.units[id] = {
         id, zone: ENTITIES[id].zone,
@@ -81,6 +82,7 @@ export class Engine {
     this.openings = { W1: { open: false, since: null }, P1: { open: false, since: null }, P2: { open: false, since: null } };
     this.fan = { pct: 0 };
     this.fanCleanUntil = 0;
+    this.auto = false;
     for (const m of Object.values(this.machines)) m.on = false;
     for (const z of ZONE_IDS) {
       this.zones[z] = { id: z, T: 19.5, w: 0.008, pm25: 4.8, pm10: 7.7 };
@@ -131,6 +133,11 @@ export class Engine {
         break;
       case 'inject':
         this.inject(c);
+        break;
+      case 'auto':
+        // the plant looks after itself: same commands, but chosen by the comfort/ingress rules
+        this.auto = !!c.on;
+        this.eventLog.push({ t: this.t, unitId: 'AUTO', state: 'ACTION', note: `auto control ${this.auto ? 'on' : 'off'}` });
         break;
       case 'scenario':
         this.loadScenario(c.id);
@@ -314,6 +321,34 @@ export class Engine {
         });
       }
     }
+    this.autoControl();
+  }
+
+  // One rule per minute, same vocabulary as the operator: close what lets dust in, open what
+  // cools, run the extractor to dry or purge. Every decision is logged with its reason.
+  autoControl() {
+    if (!this.auto) return;
+    const c = this.zoneView('ATELIER').comfort;
+    const ingress = ['Unit_W1', 'Unit_W2', 'Unit_W3', 'Unit_W4']
+      .some((id) => ['INGRESS_OPEN', 'INGRESS_RISK'].includes(this.detectors[id].state));
+    const acts = [];
+    if (ingress) {
+      if (this.openings.W1.open) acts.push({ type: 'window', open: false, why: 'close W1 — dust coming in' });
+      if (this.fan.pct < 100) acts.push({ type: 'fan', pct: 100, why: 'extractor 100 % — purging ingress' });
+    } else if (c.flags.includes('hot')) {
+      if (c.advice === 'open' && !this.openings.W1.open) acts.push({ type: 'window', open: true, why: `open W1 — ${c.tOut} °C outside, cooling` });
+      if (this.fan.pct < 60) acts.push({ type: 'fan', pct: 60, why: 'extractor 60 % — heat removal' });
+    } else if (c.flags.includes('humid')) {
+      if (c.advice === 'ventilate' && !this.openings.W1.open) acts.push({ type: 'window', open: true, why: 'open W1 — drier outside' });
+      if (this.fan.pct < 100) acts.push({ type: 'fan', pct: 100, why: 'extractor 100 % — drying the room' });
+    } else if (c.flags.includes('cold')) {
+      if (this.openings.W1.open) acts.push({ type: 'window', open: false, why: 'close W1 — losing heat' });
+      if (this.fan.pct > 0) acts.push({ type: 'fan', pct: 0, why: 'extractor off — losing heat' });
+    }
+    for (const a of acts) {
+      this.apply(a);
+      this.eventLog.push({ t: this.t, unitId: 'AUTO', state: 'ACTION', cin: this.zones.ATELIER.pm25, cout: this.weather.pm25, note: `auto · ${a.why}` });
+    }
   }
 
   pushSeries(dt) {
@@ -340,14 +375,32 @@ export class Engine {
 
   zoneView(id) {
     const z = this.zones[id];
+    const rhIn = rhFromW(z.T, z.w);
+    const rhOut = rhFromW(this.weather.Tout, this.weather.wOut);
+    // Comfort is a model of its own: temperature and humidity have thresholds, flags and a
+    // recommended action — they are not decoration next to the dust reading.
+    const hot = z.T > 26, cold = z.T < 17, humid = rhIn > 65, dry = rhIn < 30;
+    const flags = [hot && 'hot', cold && 'cold', humid && 'humid', dry && 'dry'].filter(Boolean);
+    let advice = 'none';
+    if (hot) advice = this.weather.Tout < z.T - 1 ? 'open' : 'fan';
+    else if (humid) advice = rhOut < rhIn - 5 ? 'ventilate' : 'dry';
+    else if (cold) advice = 'close';
+    else if (dry) advice = 'fan';
     return {
       id,
       T: +z.T.toFixed(1),
-      rh: Math.round(rhFromW(z.T, z.w)),
+      rh: Math.round(rhIn),
       pm25: +z.pm25.toFixed(1),
       pm10: +z.pm10.toFixed(1),
-      condensing: rhFromW(z.T, z.w) > 99,
+      condensing: rhIn > 99,
       ach: +(this.ach?.[id] ?? 0.3).toFixed(2),
+      comfort: {
+        flags, ok: flags.length === 0, advice,
+        dew: +dewPoint(z.T, rhIn).toFixed(1),
+        tOut: +this.weather.Tout.toFixed(1),
+        rhOut: Math.round(rhOut),
+        tBand: [17, 26], rhBand: [30, 65],
+      },
     };
   }
 
@@ -377,6 +430,7 @@ export class Engine {
       scenario: this.scenario,
       speed: this.speed,
       playing: this.playing,
+      auto: this.auto,
       selected,
       weather: {
         Tout: +this.weather.Tout.toFixed(1),

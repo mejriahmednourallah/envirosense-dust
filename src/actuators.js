@@ -214,8 +214,54 @@ export function makeActuators({ scene, root, sun: sceneSun, hemi: sceneHemi }) {
   // Motion keeps its own clock: callers pass dt, and an absolute time they may not have.
   let motionT = 0;
 
+  // ---- the supervisor's own screen: the desk laptop shows the live dashboard ----
+  const laptopMesh = root.getObjectByName('Laptop_display');
+  let laptopState = { state: 'NORMAL', pmIn: 0, pmOut: 0, t: 0, rh: 0, auto: false };
+  let laptopClock = 1;
+  const laptop = {
+    set(v) { laptopState = { ...laptopState, ...v }; },
+  };
+  if (laptopMesh) {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 320;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    laptopMesh.material = new THREE.MeshBasicMaterial({ map: tex });
+    laptop.paint = () => {
+      const g = c.getContext('2d');
+      const s = laptopState;
+      g.fillStyle = '#0b1017'; g.fillRect(0, 0, 512, 320);
+      g.fillStyle = '#1c2635'; g.fillRect(0, 0, 512, 44);
+      g.fillStyle = '#dfe8f3'; g.font = '600 22px system-ui, sans-serif';
+      g.fillText('EnviroSense-Dust', 18, 30);
+      g.fillStyle = '#7d8b9e'; g.font = '15px system-ui, sans-serif';
+      g.fillText(s.auto ? 'auto control' : 'operator', 350, 30);
+      g.fillStyle = s.state === 'NORMAL' ? '#2f9e6b' : '#e0a63a';
+      g.font = '600 26px system-ui, sans-serif';
+      g.fillText(s.state.replace(/_/g, ' '), 18, 88);
+      g.font = '34px ui-monospace, monospace'; g.fillStyle = '#e6edf6';
+      g.fillText(`${Math.round(s.pmIn)}`, 18, 150);
+      g.font = '15px system-ui, sans-serif'; g.fillStyle = '#8b95a5';
+      g.fillText('indoor µg/m³', 18, 176);
+      g.font = '34px ui-monospace, monospace'; g.fillStyle = '#e6edf6';
+      g.fillText(`${Math.round(s.pmOut)}`, 200, 150);
+      g.font = '15px system-ui, sans-serif'; g.fillStyle = '#8b95a5';
+      g.fillText('outdoor µg/m³', 200, 176);
+      g.font = '34px ui-monospace, monospace'; g.fillStyle = '#e6edf6';
+      g.fillText(`${s.t.toFixed(1)}°`, 18, 250);
+      g.fillText(`${Math.round(s.rh)}%`, 200, 250);
+      g.font = '15px system-ui, sans-serif'; g.fillStyle = '#8b95a5';
+      g.fillText('indoor T', 18, 276);
+      g.fillText('RH', 200, 276);
+      tex.needsUpdate = true;
+    };
+    laptop.paint();
+  }
+
   function update(dt, now = 0) {
     motionT += dt;
+    laptopClock += dt;
+    if (laptop.paint && laptopClock > 0.4) { laptopClock = 0; laptop.paint(); }
     win.update(dt);
     for (const d of Object.values(doors)) d.update(dt);
     fan.update(dt, motionT);
@@ -261,6 +307,7 @@ export function makeActuators({ scene, root, sun: sceneSun, hemi: sceneHemi }) {
     doors,
     fan,
     machines,
+    laptop,
     applySky,
     update,
     units: {
